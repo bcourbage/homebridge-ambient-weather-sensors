@@ -14,6 +14,9 @@ entries short and user-facing.
 - Added support for Node.js 26.
 - Declared HomeKit (HAP) support so Homebridge can identify the plugin’s transport.
 
+Upgrading from v2.0.0 requires no configuration changes. Restart Homebridge
+after updating. If you use Node.js 26, choose a Homebridge release that supports it.
+
 ## [2.0.0] - 2026-10-02
 
 Version 2.0 brings individual sensor control to the Homebridge settings page, with broader sensor support and a preview of changes before they reach Apple Home.

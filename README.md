@@ -25,6 +25,15 @@
 </SPAN>
 
 
+## What's new in v2.0.1
+
+You can now run the plugin on Node.js 26 with a compatible Homebridge release.
+The plugin declares HomeKit (HAP) support so Homebridge can identify how it
+publishes accessories. If you already use v2.0.0, update the plugin and restart
+Homebridge. Your sensor settings and existing pairings stay in place.
+
+See the [upgrade guide](https://github.com/bcourbage/homebridge-ambient-weather-sensors/blob/v2.0.1/UPGRADING.md) for earlier versions.
+
 ## What's new in v2.0.0
 
 Version 2.0 puts individual sensor control in one editor. Give sensors useful
@@ -58,7 +67,7 @@ summarize the full 2.0 release.
 ## Sensor-map v2.0
 
 The sensor map determines which readings appear in Apple Home, how they are
-named, and which accessory types they use. It is enabled by default in v2.0.0,
+named, and which accessory types they use. It has been enabled by default since v2.0.0,
 but can read a legacy (1.x-style) configuration without rewriting it. This
 compatibility translation preserves valid sensor settings, accessory
 identities, names, units, and thresholds; invalid legacy unit names use the

@@ -6,11 +6,20 @@ changes in each release, see the [changelog](./CHANGELOG.md).
 
 ---
 
+## v2.0.0 → v2.0.1
+
+Update Ambient Weather from **Plugins** in the Homebridge UI and restart
+Homebridge. You can keep your existing Node version, sensor settings, and
+HomeKit pairings. The new HAP declaration requires no setup.
+
+If you move to Node.js 26, first check that your Homebridge release supports
+it. We verified startup with Homebridge 2.6.0 on Node.js 26.
+
 <a id="upgrading-to-v2"></a>
 
-## v1.7.x → v2.0.0
+## v1.7.x → v2.0.x
 
-Installing 2.0.0 leaves your configuration in place and does not automatically
+Installing 2.0.x leaves your configuration in place and does not automatically
 enable newer sensor support. The plugin reads your legacy settings through a
 compatibility layer, preserving valid existing sensor choices until you are
 ready to convert them to the new format.
@@ -19,8 +28,9 @@ ready to convert them to the new format.
 
 Back up your Homebridge configuration and check the requirements: Homebridge
 1.9+ within 1.x, or Homebridge 2.x, with Node.js 22.13+ within 22.x or 24.x.
+Starting with v2.0.1, the plugin also supports Node.js 26.x.
 Your Node version must also be supported by Homebridge. In particular,
-Homebridge 1.9.0 supports Node 22, not Node 24. This corrects the earlier
+With Homebridge 1.9.0, use Node 22.13+ within 22.x. This corrects the earlier
 Homebridge 1.8 minimum, which had no supported Node version in common with
 the plugin. The editor has been validated with Homebridge Config UI X 5.29.0.
 
@@ -107,7 +117,7 @@ After saving, use Homebridge's **Restart Child Bridge** action for this plugin,
 verified on Homebridge 2.4.0, or restart Homebridge fully. Both reload the saved
 configuration; killing the child process manually does not.
 
-## v2.0.0 betas → v2.0.0
+## v2.0.0 betas → v2.0.x
 
 Back up your configuration, install the stable release, and restart Homebridge.
 Your sensor maps, custom interpretations, and adopted support versions remain
