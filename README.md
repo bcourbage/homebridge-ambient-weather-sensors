@@ -210,10 +210,11 @@ This plugin reads sensor data from Ambient Weather through REST polling or webso
 
 ## Compatibility
 - Homebridge `1.9+` within `1.x`, or Homebridge `2.x`
-- Node.js `22.13+` within `22.x`, or `24.x`
+- Node.js `22.13+` within `22.x`, `24.x`, or `26.x`
 
 Use a Node version supported by both the plugin and Homebridge. The minimum
-Homebridge 1.9.0 host is verified on Node 22.13.0; it does not support Node 24.
+Homebridge 1.9.0 host is verified on Node 22.13.0. For Node 24 or 26, use a
+Homebridge release that supports your Node version.
 The editor is verified with Homebridge Config UI X 5.29.0. Older UI versions
 are not part of the GA validation matrix.
 
