@@ -50,3 +50,12 @@ tarball; consumer resolution can differ from the development lockfile.
 
 An unavailable audit service or other command failure is not a clean report.
 Leave the gate failed, investigate, and rerun it when the service recovers.
+
+## Angular build dependency override
+
+`@angular/build` 21.2.34 pins `beasties` 0.4.1, which pulls in vulnerable
+versions of `domutils` through its HTML and CSS parsers. The override applies
+only to the Angular builder. Version 0.5.7 resolves `domutils` 4.1.2 and
+supports the project's Node 22.13 minimum. When updating the builder, try
+removing this override and check `npm ls domutils`, the full audit, and
+`npm run verify:app` on Node 22.13 before keeping the change.
