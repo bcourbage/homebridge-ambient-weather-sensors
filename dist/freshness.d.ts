@@ -12,6 +12,7 @@ export declare class Freshness {
     private schedule;
     private expire;
     publish(id: string, at: number | undefined | null, valid: boolean, update: () => void): void;
+    acceptBattery(id: string, at: number | undefined | null): boolean;
     remove(id: string): void;
     stop(): void;
 }

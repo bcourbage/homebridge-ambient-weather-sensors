@@ -77,19 +77,33 @@ export class Freshness {
         if (at !== undefined && reading.observed !== undefined && at <= reading.observed) {
             return;
         }
+        // An offline state is newer evidence too. An older healthy sample
+        // must not undo it, but only valid readings renew the local timer.
+        if (at !== undefined) {
+            reading.observed = at;
+        }
         if (!valid && reading.stale) {
             return;
         }
         update();
         if (valid) {
-            // Station time orders samples only. The local timer measures elapsed
-            // silence independently of both clocks and survives wall-clock jumps.
-            if (at !== undefined) {
-                reading.observed = at;
-            }
             reading.stale = false;
             this.schedule(reading);
         }
+    }
+    // Battery fields arrive independently and never extend a sensor deadline.
+    acceptBattery(id, at) {
+        const reading = this.readings.get(id);
+        if (!reading || this.stopped || at === null) {
+            return false;
+        }
+        if (at !== undefined) {
+            if (reading.batteryObserved !== undefined && at <= reading.batteryObserved) {
+                return false;
+            }
+            reading.batteryObserved = at;
+        }
+        return true;
     }
     remove(id) {
         clearTimeout(this.readings.get(id)?.timer);

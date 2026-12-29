@@ -663,3 +663,31 @@ it('faults a silent leak sensor until a valid new observation arrives', async ()
     vi.useRealTimers();
   }
 });
+
+it('does not clear a new offline fault with an older healthy leak observation', async () => {
+  const stamp = Date.now();
+  const live = await boot(rig({ sensorMap: [{ dataPoint: 'leak1', enabled: true }] }),
+    [station({ leak1: 0, dateutc: stamp })]);
+  const service = live.api.registered[0].getService(hap.Service.LeakSensor) as hap.Service;
+  const fault = service.getCharacteristic(hap.Characteristic.StatusFault);
+  live.push(MAC, { leak1: 2, dateutc: stamp + 2000 });
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+  await live.poll([station({ leak1: 0, date: new Date(stamp + 1000).toISOString() })]);
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+  live.push(MAC, { leak1: 0, dateutc: stamp + 3000 });
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.NO_FAULT);
+});
+
+it('does not roll back battery status or temperature from a replay after untimed data', async () => {
+  const stamp = Date.now() - 3600000;
+  const live = await boot(rig(), [station({ tempf: 68, battout: 0, dateutc: stamp })]);
+  const a = live.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+  const low = lowBattery(a);
+  live.push(MAC, { tempf: 77 });
+  await live.poll([station({ tempf: 32, battout: 1, dateutc: stamp })]);
+  expect(temperature(a)).toBe(25);
+  expect(lowBattery(a)).toBe(low);
+  live.push(MAC, { tempf: 50, battout: 1, dateutc: stamp + 1000 });
+  expect(temperature(a)).toBe(10);
+  expect(lowBattery(a)).not.toBe(low);
+});

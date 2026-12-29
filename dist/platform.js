@@ -468,7 +468,7 @@ export class AmbientWeatherSensorsPlatform {
                     // is every runtime battery read, including this first one,
                     // so the initial context/HAP seed can never drift from what
                     // later ticks resolve.
-                    batteryLow: raw ? readBatteryLow(raw.lastData, resolveBatteryField(effectiveMap, row.stationMac, row.dataPoint) ?? undefined, this.decoderAdopted()) : undefined,
+                    batteryLow: raw && observed !== null ? readBatteryLow(raw.lastData, resolveBatteryField(effectiveMap, row.stationMac, row.dataPoint) ?? undefined, this.decoderAdopted()) : undefined,
                 };
                 reconciled.push({ row, device, routingUid: `${row.stationMac}-${row.dataPoint}` });
             }
@@ -607,6 +607,9 @@ export class AmbientWeatherSensorsPlatform {
                 const station = rawByMac.get(entry.row.stationMac);
                 const observed = station && observationTime(station.lastData);
                 const device = deviceByRoutingUid.get(routingUid);
+                if (device?.batteryLow !== undefined) {
+                    this.freshness.acceptBattery(routingUid, observed);
+                }
                 if (!device || typeof device.value !== 'number') {
                     continue;
                 }
@@ -1015,7 +1018,8 @@ export class AmbientWeatherSensorsPlatform {
                 continue;
             }
             const low = readBatteryLow(lastData, field, this.decoderAdopted());
-            if (low !== undefined) {
+            const uid = `${row.stationMac}-${row.dataPoint}`;
+            if (low !== undefined && this.freshness.acceptBattery(uid, observationTime(lastData))) {
                 entry.wrapper.setBatteryLow(low);
             }
         }
@@ -1212,7 +1216,7 @@ export class AmbientWeatherSensorsPlatform {
                 const batteryField = batteryFieldForSensor(dp);
                 if (batteryField !== undefined) {
                     const battRaw = lastData[batteryField];
-                    if (typeof battRaw === 'number') {
+                    if (typeof battRaw === 'number' && this.freshness.acceptBattery(uniqueId, observationTime(lastData))) {
                         binding.setBatteryLow(battRaw === 0);
                     }
                 }

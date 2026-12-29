@@ -550,6 +550,9 @@ arrival order when both are absent. Station time orders observations only.
 Each advancing valid sample renews a local ten-minute timer. Untimed samples
 renew the timer without replacing the last station timestamp. On restart,
 the first sample establishes a new baseline even during an outage.
+Offline reports advance ordering without renewing the timer, so an older
+healthy sample cannot clear a newer fault. Battery fields have independent
+ordering and never extend sensor deadlines.
 At ten minutes the existing measurement
 characteristics return HAP communication failures. State sensors also notify
 subscribers through the existing StatusFault characteristic. A valid update clears the
