@@ -75,17 +75,10 @@ documented default instead. Regression tests compare the resulting HomeKit
 accessories with those produced by the published 1.7.3 plugin. Your
 configuration is written only when you save from the settings page.
 
-Opting OUT: set the environment variable `SENSOR_MAP_V2=0` on the
-Homebridge process, or set `_sensorMapV2: false` in the plugin's
-config block, and restart. The environment setting takes precedence: remove
-`SENSOR_MAP_V2` if set, or set it to `0`, when opting out through the config.
-This selects the legacy pipeline,
-**but the opt-out ALONE is safe only for a configuration that was
-never converted** (no `configVersion: 2` / `sensorMap` in the block).
-The v1.7.0 pipeline cannot read a converted configuration and can
-DEREGISTER its accessories; once you have saved in the sensor-map
-editor, follow the rollback recipes below instead of flipping the
-opt-out by itself.
+Since 2.1.0, legacy and converted configurations use the same sensor map.
+The old `SENSOR_MAP_V2` and `_sensorMapV2` switches are ignored. You can
+remove them without converting your settings. To run the old plugin,
+follow the rollback instructions below.
 
 Applying configuration changes needs a restart: Homebridge's
 **Restart Child Bridge** action for this plugin is sufficient (it
@@ -148,12 +141,7 @@ recovery path:
 
   With the verified indicator shown, delete exactly three entries from
   the plugin's config block: `sensorMap`, `configVersion`, and `_legacyMirror`.
-  Keep
-  everything else, ALSO set or replace `_sensorMapV2` with `false`
-  in the block, and remove `SENSOR_MAP_V2` from the Homebridge environment
-  if set, or set it to `0`. The environment takes precedence
-  over the config entry. Then run 1.7.x (or 2.x
-  with the opt-out active) and restart. If the page shows any
+  Keep everything else. Install 1.7.3 and restart. If the page shows any
   other mirror status (absent, stale, or invalid): do NOT delete the
   markers — freeze on current 1.7.x, restore the snapshot (next
   path), or upgrade back to 2.x and re-save in the editor to
@@ -172,9 +160,7 @@ recovery path:
   `thresholds`, `units`, `excludeSensors`, `includeOnly`), copy in
   the snapshot's `legacy` fields as the replacement — the snapshot
   is sparse, so replace rather than overlay — delete `sensorMap`,
-  `configVersion`, and `_legacyMirror`, and set
-  `_sensorMapV2: false`. Remove `SENSOR_MAP_V2` from the Homebridge
-  environment if set, or set it to `0`. Restart.
+  `configVersion`, and `_legacyMirror`. Install 1.7.3 and restart.
 - **Rollback to a JOURNALED (post-rollback) baseline:** if you rolled
   back and later reconverted, the settings you rolled back to are in
   the `legacy-conversion-journal` folder (same directory as the
@@ -186,8 +172,7 @@ recovery path:
   sensor-configuration field, copy in the entry's `legacy` fields as
   the replacement (entries are sparse, so replace rather than
   overlay), delete `sensorMap`, `configVersion`, and `_legacyMirror`,
-  set `_sensorMapV2: false`, remove `SENSOR_MAP_V2` from the Homebridge
-  environment if set or set it to `0`, and restart.
+  install 1.7.3 and restart.
 - **Custom v2-only sensors** (added through the editor for fields the
   plugin has no built-in definition for): no 1.x release can operate
   or update them. The 1.7.x freeze preserves their cached tiles at

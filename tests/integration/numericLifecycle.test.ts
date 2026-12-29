@@ -196,18 +196,11 @@ describe('numeric lifecycle: enable/disable across a cached restart (§19.9)', (
 });
 
 describe('numeric stamps: fail-closed and protective mode (§19.9 / F1)', () => {
-  it('a flag-off (opt-out) config ignores the numeric row entirely', async () => {
-    // _sensorMapV2:false is the legacy runtime: the sensorMap is not
-    // consulted at all, so an authored numeric row registers nothing and
-    // a legacy tempf toggle still drives its own accessory.
-    const flagOff = {
-      platform: 'AmbientWeatherSensors', name: 'Review', apiKey: 'k', applicationKey: 'a',
-      dataSource: 'polling', _sensorMapV2: false, temperatureSensors: true,
-      sensorMap: [NUMERIC_ROW],
-    };
+  it('a retired switch cannot hide a converted numeric row', async () => {
+    const flagOff = { ...block([NUMERIC_ROW]), _sensorMapV2: false };
     const live = await boot(flagOff, [], { tempf: 70, flow1: 3 });
     const ids = live.api.registered.map(a => (a.context.device as { uniqueId?: string }).uniqueId);
-    expect(ids).not.toContain(`${MAC}-flow1`);
+    expect(ids).toContain(`${MAC}-flow1`);
   });
 
   it('a catalog-3 config leaves motion|numeric no-wrapper (registers nothing for it)', async () => {

@@ -3,42 +3,7 @@ import { promises as fs } from 'node:fs';
 
 import { API, Characteristic, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
 
-import { AirQualityAccessory } from './airQualityAccessory.js';
-import { batteryFieldForSensor, isCanonicalSensorForBattery, readBatteryLow } from './batteryFields.js';
-// Battery field naming pattern, used to detect raw battery field
-// names in user-supplied excludeSensors entries. Anchored to avoid
-// matching unrelated sensor keys like `batteryStatus` if one ever
-// appears.
-const BATTERY_FIELD_REGEX = /^batt(?:out|in|_co2|_lightning|\d+)$/;
-import { Co2Accessory } from './co2Accessory.js';
-import {
-  LightningDayAccessory,
-  LightningDistanceAccessory,
-  LightningHourAccessory,
-  LightningLastStrikeAccessory,
-} from './extendedSensors/lightningAccessory.js';
-import {
-  PressureAbsoluteAccessory,
-  PressureRelativeAccessory,
-} from './extendedSensors/pressureAccessory.js';
-import {
-  LastRainAccessory,
-  RainDailyAccessory,
-  RainEventAccessory,
-  RainMonthlyAccessory,
-  RainRateAccessory,
-  RainWeeklyAccessory,
-  RainYearlyAccessory,
-} from './extendedSensors/rainAccessory.js';
-import { UvAccessory } from './extendedSensors/uvAccessory.js';
-import {
-  WindDirection10mAccessory,
-  WindDirectionAccessory,
-  WindGustAccessory,
-  WindMaxDailyGustAccessory,
-  WindSpeedAccessory,
-} from './extendedSensors/windAccessory.js';
-import { HumidityAccessory } from './humidityAccessory.js';
+import { batteryFieldForSensor, readBatteryLow } from './batteryFields.js';
 import { RealtimeSource } from './realtimeSource.js';
 import { bindSafeMode, type SafeModeBinding } from './safeModeBinding.js';
 import { inferForCachedAccessory } from './sensorMap/bootstrap.js';
@@ -46,12 +11,10 @@ import { coerceValue } from './sensorMap/coerceValue.js';
 import { legacyRowFilterState, type LegacyConfig } from './sensorMap/compat.js';
 import { detectConfigMode, type ConfigMode } from './sensorMap/configMode.js';
 import {
-  composeDisplayName as sharedComposeDisplayName,
   composeRowDisplayName,
   hapClean as sharedHapClean,
 } from './sensorMap/displayName.js';
 import { legacyTypeForWrapperId } from './sensorMap/legacyDeviceType.js';
-import { LEGACY_FIELD_MATCHERS } from './sensorMap/defaultMap.js';
 import {
   DISCOVERY_FILE,
   DiscoveryTracker,
@@ -77,7 +40,6 @@ import {
   type StationPayload,
 } from './sensorMap/routing.js';
 import { resolveBatteryField } from './sensorMap/resolveBatteryField.js';
-import { v2ConstructionEnabled } from './sensorMap/v2Flag.js';
 import { computeStructuralSignature } from './sensorMap/structuralSignature.js';
 import type {
   DiscoveryStore,
@@ -88,10 +50,7 @@ import type {
   UnrecognizedRow,
 } from './sensorMap/types.js';
 import { wrapperById } from './sensorMap/wrappers.js';
-import { friendlySensorName, sensorKeyByFriendlyName } from './sensorNames.js';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
-import { SolarRadiationAccessory } from './solarRadiationAccessory.js';
-import { TemperatureAccessory } from './temperatureAccessory.js';
 import { DEVICE } from './types.js';
 
 /**
@@ -187,23 +146,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   // this is used to track restored cached accessories
   public readonly accessories: PlatformAccessory[] = [];
 
-  // Per-uniqueId wrapper instances created in discoverDevices() and
-  // looked up by the poll tick to fan out fresh API values without each
-  // wrapper having to call fetchDevices() on its own timer.
-  private readonly wrappers: Map<string, SensorAccessory> = new Map();
-
-  // Tracks which sensors have already been logged as excluded this
-  // session, so we surface one info-level log per excluded sensor
-  // per Homebridge restart instead of one per poll tick. Subsequent
-  // poll iterations still debug-log so the verbose path is intact
-  // for users who run with HB_LOG_LEVEL=debug. SmartThings follows
-  // the same pattern (see homebridge-smartthings-oauth's startup
-  // "Ignoring X because..." lines) and it's the right shape — users
-  // need confirmation their exclude/include filters are working,
-  // but not on every fetch.
-  private readonly loggedExcludeHits = new Set<string>();
-  private readonly loggedIncludeMisses = new Set<string>();
-
   // Same per-session-once log policy for stationFilter drops. The key
   // is the station MAC address (stable, present on every AWN payload)
   // so we surface one info-level line per dropped station per
@@ -221,12 +163,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   // filter is working — they see the same accessories they had
   // before and assume it's broken. One line at startup is enough.
   private loggedStationFilterSummary = false;
-
-  // Tracks which battery-field suppressions we've already announced
-  // at info level this session. Format follows the existing exclude/
-  // include logging policy: one line per suppressed field per
-  // Homebridge restart, debug-only thereafter.
-  private readonly loggedBatterySuppressions = new Set<string>();
 
   // Tracks which stations we've already announced at startup. The
   // first time parseDevices sees a station MAC, we info-log its name
@@ -256,25 +192,11 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   // uppercased). See src/safeModeBinding.ts for the mapping.
   private readonly safeModeBindings = new Map<string, SafeModeBinding>();
 
-  // Sensor-map v2 construction gate (GA #65, DEFAULT ON since
-  // 2.0.0-beta.17). When true, `discoverDevices` routes to the
-  // `discoverDevicesV2` reconciler (row-driven construction + routing);
-  // when explicitly opted out (`_sensorMapV2: false` or env
-  // `SENSOR_MAP_V2=0`), behaviour is byte-identical to
-  // v1.7.0. Default OFF.
-  private readonly sensorMapV2: boolean;
-
-  // Row-driven value-routing map (`${MAC}|${dataPoint}` → wrapper+row),
-  // populated by `discoverDevicesV2`. Its presence is the runtime switch
-  // that makes `pollAndDistribute` / `distribute` fan values out through
-  // `distributeViaRouting` instead of the v1.6.0 uniqueId lookup.
   private v2Routing: Map<string, RoutingEntry> | undefined;
 
   // The reconciled effective map the routing above was built from —
   // retained so runtime battery reads resolve their field through the
-  // shared `resolveBatteryField(effectiveMap, mac, dp)` reader. Stays
-  // undefined with the flag off, which makes that reader fall back to
-  // the v1.6.0 static lookup on every legacy path.
+  // shared resolveBatteryField reader.
   private v2EffectiveMap: EffectiveSensorMap | undefined;
 
   // Per-session log-once set for preserve-cached accessories (review
@@ -286,7 +208,7 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   // owns the plugin's discovery registry. Observes every post-filter (station, dataPoint) pair at discovery
   // and on each poll tick, throttles lastSeen-only writes internally,
   // and is force-flushed from the shutdown handler. Created lazily by
-  // initV2Persistence(); never created in safe mode or flag-off.
+  // initV2Persistence() outside safe mode.
   private v2Tracker: DiscoveryTracker | undefined;
 
   // Sensor-map v2.0 configVersion detection outcome, computed once at
@@ -294,11 +216,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   // runs:
   //
   //   'legacy' / 'v2' — normal operation via `discoverDevices()`.
-  //                     By default (GA #65) the `discoverDevicesV2`
-  //                     reconciler runs the row-driven construction +
-  //                     routing pipeline; an explicit opt-out
-  //                     (_sensorMapV2: false / SENSOR_MAP_V2=0) keeps
-  //                     the v1.6.0 code path (finding-#4 Stage 4).
   //   'safe-mode'    — safe mode is contractually reconciliation-free
   //                     per sensor-map.md §17.2. `discoverDevices()`
   //                     is NOT called; `safeModeStart()` runs the
@@ -323,24 +240,11 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
 
   /**
    * The catalog version the BATTERY DECODER runs at (§19.6, PR #67
-   * review F6). The vendor-inverted polarity is a v2-runtime behavior:
-   * it applies only when the v2 sensor-map is actually driving. The
-   * flag-off (opt-out) path and safe mode keep the frozen legacy
-   * decode (version 1) even when the config retains a catalog-3 stamp
-   * (which survives the documented marker-deletion rollback).
+   * review F6). Only safe mode uses the frozen version 1 decoder.
    */
   private decoderAdopted(): number {
-    // Follow the ACTIVE runtime, not the serialized config SHAPE
-    // (PR #67 review R2-F2). The v2 runtime drives whenever the flag is
-    // on and we are not in safe mode — INCLUDING an opted-in
-    // compat run over a legacy-shaped block (configMode 'legacy',
-    // discoverDevicesV2 executing). Gating on configMode === 'v2'
-    // instead flipped the decoder across a pure conversion (compat run
-    // decoded at 1, the converted run at the same stamp decoded at 3),
-    // silently reversing battery status with no previewed consequence.
-    // Flag-off and safe mode keep the frozen legacy decode (version 1),
-    // matching real 1.7.3 and the protective posture.
-    return this.sensorMapV2 && this.configMode !== 'safe-mode' ? this.catalogAdopted : 1;
+    // Conversion must preserve the adopted battery polarity.
+    return this.configMode !== 'safe-mode' ? this.catalogAdopted : 1;
   }
 
   constructor(
@@ -351,11 +255,9 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
 
     this.log.debug('Finished initializing platform:', this.config.platform);
 
-    // Resolve the v2 construction gate once (default ON; explicit
-    // config/env opt-outs honored — see v2Flag.ts).
-    this.sensorMapV2 = v2ConstructionEnabled({
-      config: this.config as unknown as Record<string, unknown>,
-    });
+    if (this.config._sensorMapV2 !== undefined || process.env.SENSOR_MAP_V2 !== undefined) {
+      this.log.warn('The _sensorMapV2 and SENSOR_MAP_V2 switches are ignored since 2.1. Legacy settings are still supported.');
+    }
 
     this.api.on('didFinishLaunching', () => {
       log.debug('Executed didFinishLaunching callback');
@@ -432,645 +334,10 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     this.accessories.push(accessory);
   }
 
-  determineSensorType(sensor: string) {
-    // The temp/humid/solar matchers use String.includes which is broad
-    // enough to catch numbered variants (temp1f, humidity10, etc.) but
-    // also indiscriminately. The newer matchers below use stricter
-    // regexes to avoid catching battery-status keys like `batt_co2` or
-    // AQIN's own internal temperature key `pm_in_temp_aqin`.
-    //
-    // NOTE on the `aqi_pm25*` family: AWN reports `999` as a "no
-    // sensor present" sentinel on the base station's outdoor PM
-    // fields when only the AQIN has working PM hardware. The `pm25`
-    // regex below uses `^pm25($|_)` (anchored start), which
-    // deliberately does NOT match `aqi_pm25_*` keys — those are
-    // pre-computed AQI values, not raw PM concentrations, and they
-    // can carry sentinel values that would mislead HomeKit users.
-    // If a future change loosens the regex, re-check this guard.
-    // Value-tile matching consumes the SHARED matcher list (GA review
-    // P1-1 / issue #63): the v2 recognizer synthesizes rows from the
-    // same list, so legacy registration and v2 recognition cannot
-    // drift. Semantics preserved exactly: each matcher is tried in
-    // order, and a shape match whose category toggle is off falls
-    // through to the next matcher, as the original else-if chain did.
-    const categoryToggles: Record<string, boolean | undefined> = {
-      'temperature': this.config.temperatureSensors,
-      'humidity': this.config.humiditySensors,
-      'light': this.config.solarRadiationSensors,
-      'co2': this.config.co2Sensors,
-      'air-quality-pm25': this.config.airQualitySensors,
-      'air-quality-pm10': this.config.airQualitySensors,
-    };
-    for (const matcher of LEGACY_FIELD_MATCHERS) {
-      if (matcher.test(sensor) && categoryToggles[matcher.kind]) {
-        return matcher.legacyType;
-      }
-    }
-
-    // Extended sensors (v1.5.0). Gated by the master toggle
-    // `extendedSensors` AND a per-category sub-toggle. Both must be
-    // truthy for the type to be returned — so a user who hasn't opted
-    // in sees no behavior change vs. v1.4.x.
-    //
-    // Additionally, each user-configurable threshold has an explicit
-    // per-threshold enable checkbox in the config form (default true).
-    // When the checkbox is unchecked, the corresponding sensor
-    // accessory is hidden from HomeKit. This replaces the beta.6
-    // "blank threshold = hide" mechanic because homebridge-config-ui-x
-    // re-injects schema defaults into blanked number fields, making
-    // "blank" impossible to express through the form.
-    //
-    // Sensors without a user-configurable threshold (wind direction,
-    // rain accumulation totals, last-event timestamps, lightning
-    // counts) have no enable checkbox; they appear whenever their
-    // category is on. Use Exclude Sensors to hide them individually.
-    if (!this.config.extendedSensors) {
-      return 'NOT_SUPPORTED';
-    }
-    const thresholds = this.config.thresholds ?? {};
-    // Default-true semantics: only explicit `false` disables the
-    // sensor. Undefined (first install, never touched the form) or
-    // any non-false value means enabled.
-    const enabled = (v: unknown): boolean => v !== false;
-
-    if (this.config.windSensors) {
-      if (sensor === 'windspeedmph') {
-        return enabled(thresholds.windSpeedEnabled) ? 'WindSpeed' : 'NOT_SUPPORTED';
-      }
-      if (sensor === 'windgustmph') {
-        return enabled(thresholds.windGustEnabled) ? 'WindGust' : 'NOT_SUPPORTED';
-      }
-      if (sensor === 'maxdailygust') {
-        // Max Daily Gust shares the windGustEnabled toggle with Wind Gust.
-        return enabled(thresholds.windGustEnabled) ? 'WindMaxDailyGust' : 'NOT_SUPPORTED';
-      }
-      if (sensor === 'winddir') {
-        return 'WindDirection';
-      }
-      if (sensor === 'winddir_avg10m') {
-        return 'WindDirection10m';
-      }
-    }
-    if (this.config.rainSensors) {
-      if (sensor === 'hourlyrainin') {
-        return enabled(thresholds.rainRateEnabled) ? 'RainRate' : 'NOT_SUPPORTED';
-      }
-      // Accumulation totals and lastRain have no user-configurable
-      // threshold — they trigger on any non-zero accumulation /
-      // any reported timestamp, and stay visible while the category is on.
-      if (sensor === 'eventrainin') {
-        return 'RainEvent';
-      }
-      if (sensor === 'dailyrainin') {
-        return 'RainDaily';
-      }
-      if (sensor === 'weeklyrainin') {
-        return 'RainWeekly';
-      }
-      if (sensor === 'monthlyrainin') {
-        return 'RainMonthly';
-      }
-      if (sensor === 'yearlyrainin') {
-        return 'RainYearly';
-      }
-      if (sensor === 'lastRain') {
-        return 'LastRain';
-      }
-    }
-    if (this.config.pressureSensors) {
-      // Both pressure accessories share the pressureEnabled toggle.
-      if (sensor === 'baromrelin') {
-        return enabled(thresholds.pressureEnabled) ? 'PressureRelative' : 'NOT_SUPPORTED';
-      }
-      if (sensor === 'baromabsin') {
-        return enabled(thresholds.pressureEnabled) ? 'PressureAbsolute' : 'NOT_SUPPORTED';
-      }
-    }
-    if (this.config.uvSensors) {
-      if (sensor === 'uv') {
-        return enabled(thresholds.uvEnabled) ? 'UV' : 'NOT_SUPPORTED';
-      }
-    }
-    if (this.config.lightningSensors) {
-      // Strike counts (day/hour) and last-strike timestamp have no
-      // user-configurable threshold; they stay visible while the
-      // category is on. Distance is the one configurable trigger.
-      if (sensor === 'lightning_day') {
-        return 'LightningDay';
-      }
-      if (sensor === 'lightning_hour') {
-        return 'LightningHour';
-      }
-      if (sensor === 'lightning_distance') {
-        return enabled(thresholds.lightningDistanceEnabled) ? 'LightningDistance' : 'NOT_SUPPORTED';
-      }
-      if (sensor === 'lightning_time') {
-        return 'LightningLastStrike';
-      }
-    }
-
-    return 'NOT_SUPPORTED';
-  }
-
-  /**
-   * Compose a HAP-clean accessory displayName from station + sensor
-   * metadata.
-   *
-   * Single-station setups (the vast majority) get just the sensor
-   * label — e.g. "Indoor Temperature" — so the Apple Home tile reads
-   * cleanly without a station prefix. Multi-station setups get the
-   * prefix to disambiguate — e.g. "Backyard Station Indoor
-   * Temperature" — falling back to `${mac_no_colons} ${sensor_label}`
-   * if the user hasn't set a station name on ambientweather.net.
-   *
-   * Why the split: Apple Home's tile only honors a custom Name field
-   * after the user explicitly renames via the Home app (the rename
-   * action flips an internal "user-confirmed" flag; programmatic
-   * `setCharacteristic` from the accessory side doesn't). Until then,
-   * the tile shows `accessory.displayName` verbatim. So for the
-   * single-station case where the station prefix is redundant, we
-   * have to drop it at the displayName level — not at the service
-   * Name level — to get clean tiles by default.
-   *
-   * City/state are intentionally NOT included even though the API
-   * supplies them: HomeKit's room/home hierarchy already gives users a
-   * place to express location, and dragging the geocoded address into
-   * every accessory name produces redundant noise on the device tile.
-   *
-   * Truncates from the right to HAP 2.x's 64-character `Name` limit.
-   */
-  composeDisplayName(
-    obj: { macAddress: string; info?: { name?: string } },
-    sensorKey: string,
-    isMultiStation: boolean,
-  ): string {
-    return sharedComposeDisplayName(
-      { macAddress: obj.macAddress, name: obj.info?.name ?? '' },
-      sensorKey,
-      isMultiStation,
-    );
-  }
-
-  /**
-   * Parse `excludeSensors` entries that target battery sub-services
-   * specifically, rather than entire accessories. Three forms are
-   * accepted, all resolving to a set of AWN battery field names to
-   * suppress:
-   *
-   *   - "<friendly name>-batt"  e.g. "Lightning Strikes Today-batt"
-   *   - "<sensorKey>-batt"      e.g. "lightning_distance-batt"
-   *   - "<battery field>"       e.g. "batt_lightning"
-   *
-   * Any sensor name (friendly or raw) sharing a probe with the target
-   * battery resolves to the same field, so users don't need to know
-   * which accessory is the canonical Battery-sub-service host. The
-   * field-name form is direct and lets users skip the reverse lookup
-   * entirely.
-   *
-   * The primary use case is working around upstream AWN API bugs that
-   * report a battery as low even with known-good cells (e.g.
-   * `batt_lightning` for the WH31L lightning sensor — see README).
-   *
-   * Note: entries that target whole accessories (no `-batt` suffix,
-   * not a battery field name) continue to flow through the existing
-   * per-accessory exclude path; they're not consumed here. So users
-   * can mix battery-suppression entries with accessory-exclusion
-   * entries in the same list freely.
-   */
-  private buildSuppressedBatteries(excludeRaw: unknown): Set<string> {
-    const suppressed = new Set<string>();
-    if (!Array.isArray(excludeRaw)) {
-      return suppressed;
-    }
-    for (const rawEntry of excludeRaw) {
-      if (typeof rawEntry !== 'string') {
-        continue;
-      }
-      const normalized = rawEntry.trim().toLowerCase();
-      if (normalized.length === 0) {
-        continue;
-      }
-      // Form 1: raw AWN battery field name (battout, battin, batt1..N, batt_co2, batt_lightning).
-      if (BATTERY_FIELD_REGEX.test(normalized)) {
-        suppressed.add(normalized);
-        if (!this.loggedBatterySuppressions.has(normalized)) {
-          this.log.info(`Battery sub-service suppressed: ${normalized} (matched excludeSensors entry "${rawEntry}")`);
-          this.loggedBatterySuppressions.add(normalized);
-        }
-        continue;
-      }
-      // Forms 2 + 3: "<sensor>-batt" suffix. Stem can be either an AWN
-      // sensorKey or its friendly name; we try each.
-      if (normalized.endsWith('-batt')) {
-        const stem = normalized.slice(0, -'-batt'.length).trim();
-        // Try as a sensorKey directly first.
-        let field = batteryFieldForSensor(stem);
-        if (!field) {
-          // Reverse-lookup via the friendly-name table.
-          const sensorKey = sensorKeyByFriendlyName(stem);
-          if (sensorKey) {
-            field = batteryFieldForSensor(sensorKey);
-          }
-        }
-        if (field) {
-          suppressed.add(field);
-          if (!this.loggedBatterySuppressions.has(field)) {
-            this.log.info(`Battery sub-service suppressed: ${field} (matched excludeSensors entry "${rawEntry}")`);
-            this.loggedBatterySuppressions.add(field);
-          }
-        } else {
-          this.log.debug(`Battery suppression entry "${rawEntry}" did not resolve to a known sensor; skipping`);
-        }
-      }
-    }
-    return suppressed;
-  }
-
-  parseDevices(json) {
-    const Devices:DEVICE[] = [];
-
-    // Build matcher sets once per call. Matching is intentionally
-    // forgiving — case-insensitive and whitespace-trimmed — so that a
-    // user typing "Indoor Temperature" or "indoor temperature " (with
-    // a stray space from copy-paste) both work. Empty entries are
-    // dropped so an accidentally-blank line in the config doesn't
-    // accidentally match every sensor.
-    const includeMatchers = toMatcherSet(this.config.includeOnly);
-    const excludeMatchers = toMatcherSet(this.config.excludeSensors);
-    const stationMatchers = toMatcherSet(this.config.stationFilter);
-
-    // Battery-suppression set: entries in excludeSensors that target
-    // a sub-service rather than a whole accessory. See
-    // buildSuppressedBatteries() for the accepted forms.
-    const suppressedBatteries = this.buildSuppressedBatteries(this.config.excludeSensors);
-
-    // Apply stationFilter at the station level BEFORE any per-sensor
-    // processing. The filter is the supported way to split stations
-    // across multiple HomeKit Homes: each platform instance gets its
-    // own filter, its own child bridge, and exposes only the stations
-    // matching its filter. Match accepts either AWN's `info.name` or
-    // the station's MAC address — MAC is more stable if the user
-    // renames stations in the AWN app.
-    //
-    // When stationFilter is empty (the default), no filtering happens
-    // and behavior is identical to v1.5.0-beta.17 and earlier.
-    let stations: Array<{ macAddress: string; info?: { name?: string }; lastData: Record<string, unknown> }> =
-      Array.isArray(json) ? json : [];
-
-    // Announce each discovered station once per Homebridge restart.
-    // This is the primary way users find out the exact `info.name`
-    // and MAC strings to put in their `stationFilter` config — the
-    // value isn't visible anywhere else in the Homebridge UI. Logged
-    // BEFORE any filtering so users see every station available on
-    // their AWN account, not just the filtered subset.
-    for (const station of stations) {
-      if (!this.loggedDiscoveredStations.has(station.macAddress)) {
-        const sensorCount = Object.keys(station.lastData ?? {}).length;
-        this.log.info(`Discovered station "${station.info?.name ?? '(unnamed)'}" `
-          + `(MAC: ${station.macAddress}) — ${sensorCount} sensor fields reported`);
-        this.loggedDiscoveredStations.add(station.macAddress);
-      }
-    }
-
-    if (stationMatchers.size > 0) {
-      const totalBeforeFilter = stations.length;
-      const matched: typeof stations = [];
-      for (const station of stations) {
-        const nameKey = normalizeMatchKey(station.info?.name ?? '');
-        const macKey = normalizeMatchKey(station.macAddress ?? '');
-        const hit = (nameKey.length > 0 && stationMatchers.has(nameKey))
-          || (macKey.length > 0 && stationMatchers.has(macKey));
-        if (hit) {
-          matched.push(station);
-        } else if (!this.loggedStationFilterDrops.has(station.macAddress)) {
-          this.log.info(`Station "${station.info?.name ?? '(unnamed)'}" (MAC: ${station.macAddress}) `
-            + 'filtered out by stationFilter');
-          this.loggedStationFilterDrops.add(station.macAddress);
-        }
-      }
-      if (matched.length === 0 && !this.warnedStationFilterEmpty) {
-        this.log.warn(`stationFilter is set but matched zero stations in the AWN response. `
-          + `Filter values: [${[...stationMatchers].join(', ')}]. No accessories will be exposed by this platform instance.`);
-        this.warnedStationFilterEmpty = true;
-      } else if (matched.length > 0 && !this.loggedStationFilterSummary) {
-        // Positive confirmation that the filter is active. Without
-        // this, a user whose filter matches every available station
-        // sees zero "filtered out" lines and assumes the filter
-        // isn't doing anything. This line fires regardless of how
-        // many stations matched — once per session, on the first
-        // tick where at least one station passes.
-        this.log.info(`stationFilter active: [${[...stationMatchers].join(', ')}] — `
-          + `${matched.length} of ${totalBeforeFilter} station(s) passed`);
-        this.loggedStationFilterSummary = true;
-      }
-      stations = matched;
-    }
-
-    // Detect whether the user has multiple AWN stations on this
-    // account. The accessory displayName uses a station prefix only
-    // when this is true — single-station users get clean
-    // "Indoor Temperature" tiles, multi-station users get
-    // "Backyard Station Indoor Temperature" / "Garage Station
-    // Indoor Temperature" for disambiguation. See composeDisplayName.
-    //
-    // This is recomputed AFTER stationFilter has been applied. A
-    // multi-Home setup with one station per platform instance gets
-    // bare tile names in each Home (since each instance sees exactly
-    // one station post-filter); a multi-station-single-home setup
-    // sees multiple stations and gets prefixed names for clarity.
-    const isMultiStation = stations.length > 1;
-
-    if (stations.length > 0) {
-      stations.forEach( (obj) => {
-        Object.entries(obj.lastData).forEach( (device) => {
-          const sensorKey = device[0];
-          const type = this.determineSensorType(sensorKey);
-          if (type === 'NOT_SUPPORTED') {
-            return;
-          }
-
-          const uniqueId = `${obj.macAddress}-${sensorKey}`;
-          const displayName = this.composeDisplayName(obj, sensorKey, isMultiStation);
-
-          // Candidates a user might use to identify this sensor in
-          // their config. Ordered from most-specific to least so the
-          // log messages can pick whichever they hit first if we
-          // wanted that — currently we just check any-match.
-          //
-          // Includes BOTH naming styles (with-prefix and without)
-          // because: (a) on single-station setups the displayName is
-          // unprefixed but a user may have an existing config entry
-          // with the old prefixed name from a previous version, and
-          // (b) on multi-station setups the user may match by either
-          // the prefixed name or the bare sensor label. Generating
-          // both forms here lets either work.
-          //
-          // `hapClean` is applied to the prefixedForm so that any
-          // non-alphanumeric characters in AWN's `info.name` (hyphens,
-          // periods, etc.) are stripped. The pre-beta.15 displayName
-          // also passed through hapClean, so user excludeSensors
-          // entries that match the old cleaned name (e.g.
-          // "Fairhills WS 2000 Indoor Dew Point" from a station whose
-          // raw AWN name is "Fairhills WS-2000") continue to match.
-          const stationName = obj.info?.name ?? '';
-          const prefixedForm = stationName ? hapClean(`${stationName} ${friendlySensorName(sensorKey)}`) : '';
-          const matchCandidates: string[] = [
-            uniqueId,                          // AA:BB:CC:DD:EE:FF-tempinf
-            displayName,                       // current displayName (with or without prefix)
-            prefixedForm,                      // always include the prefixed form for back-compat
-            sensorKey,                         // tempinf
-            friendlySensorName(sensorKey),     // Indoor Temperature
-            obj.macAddress,                    // AA:BB:CC:DD:EE:FF
-            stationName,                       // Backyard Station (as user typed in AWN, before hapClean)
-          ].map(normalizeMatchKey).filter((s) => s.length > 0);
-
-          if (includeMatchers.size > 0 && !matchCandidates.some((c) => includeMatchers.has(c))) {
-            // First time we've seen this sensor get filtered out by the
-            // include-only allowlist this session: surface at info so
-            // the user sees in the log that their config is being
-            // honored. Subsequent polls keep the noisier debug path.
-            if (!this.loggedIncludeMisses.has(uniqueId)) {
-              this.log.info(`Excluding ${displayName}: not in Include Only These Sensors allowlist`);
-              this.loggedIncludeMisses.add(uniqueId);
-            } else {
-              this.log.debug(`Excluding ${uniqueId} (not in includeOnly allowlist)`);
-            }
-            return;
-          }
-          if (excludeMatchers.size > 0 && matchCandidates.some((c) => excludeMatchers.has(c))) {
-            if (!this.loggedExcludeHits.has(uniqueId)) {
-              this.log.info(`Excluding ${displayName}: matched Exclude Sensors list`);
-              this.loggedExcludeHits.add(uniqueId);
-            } else {
-              this.log.debug(`Excluding ${uniqueId} (matched excludeSensors)`);
-            }
-            return;
-          }
-
-          // AWN reports `lastRain` as an ISO-8601 string (e.g.
-          // "2026-04-21T22:19:00.000Z"); the LastRainAccessory expects
-          // a Unix-ms number so its formatter can compute a relative
-          // "time since" string. Convert here so the SensorAccessory
-          // interface stays uniformly numeric.
-          let value: number = device[1] as number;
-          if (sensorKey === 'lastRain' && typeof device[1] === 'string') {
-            const parsed = Date.parse(device[1] as string);
-            value = Number.isFinite(parsed) ? parsed : 0;
-          }
-
-          // Look up the corresponding battery field for this sensor's
-          // physical probe and capture the HomeKit-aligned
-          // low/normal boolean. Only the canonical sensor for each
-          // battery field gets the Battery sub-service — all other
-          // sensors sharing the same physical probe get `undefined`
-          // here so they skip the sub-service entirely. Without
-          // this dedup, a typical WS-2000 produces 30+ battery
-          // tiles in Apple Home (one per accessory); with dedup,
-          // each physical probe shows ONE battery status on its
-          // most representative sensor (canonical mapping in
-          // batteryFields.ts). Resolution goes through the shared
-          // reader: with the v2 flag off `v2EffectiveMap` is always
-          // undefined, so this is exactly the v1.6.0 static lookup.
-          const batteryField = resolveBatteryField(this.v2EffectiveMap, obj.macAddress, sensorKey) ?? undefined;
-          const batteryLow = (batteryField
-                              && isCanonicalSensorForBattery(sensorKey, batteryField)
-                              && !suppressedBatteries.has(batteryField))
-            ? readBatteryLow(obj.lastData as Record<string, unknown>, batteryField, this.decoderAdopted())
-            : undefined;
-
-          Devices.push({
-            macAddress: obj.macAddress,
-            uniqueId,
-            displayName,
-            type,
-            value,
-            batteryLow,
-          });
-        });
-      });
-    }
-
-    return Devices;
-  }
-
   sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
 
-  async fetchDevices() {
-    this.log.debug('Fetching sensors from Ambient Weather API');
-
-    try {
-      const url = `https://rt.ambientweather.net/v1/devices?applicationKey=${this.config.applicationKey}&apiKey=${this.config.apiKey}`;
-      const response = await fetch(url);
-
-      // request is being throttled
-      if (response.status === 429) {
-        this.log.debug('429 throttle waiting 1000ms to retry');
-        await this.sleep(1000);
-        return this.fetchDevices();
-      }
-
-      // response is not JSON
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        throw new Error(`API response from AWN is not JSON.
-          This happens ocasionally due to the fragility of the AWN API and is usually resolved by retrying the request in a few minutes.`);
-      }
-
-      const data: unknown = await response.json();
-      return this.parseDevices(data);
-    } catch(error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.log.error('ERROR:', message);
-    }
-  }
-
-  /**
-   * Unregister any cached accessories whose underlying sensor is no
-   * longer present in the API response (or has been excluded via
-   * `excludeSensors` / a per-type toggle being turned off). Matching is
-   * by `context.device.uniqueId` — the stable `${mac}-${sensorKey}`
-   * identifier — rather than by `displayName`. Matching by displayName
-   * caused a regression where any change to the naming convention (e.g.
-   * the colon-strip in HB2 compat, or the station-name rollout in this
-   * branch) made every cached accessory look like an orphan and got
-   * them all unregistered from HAP on the first restart after the
-   * rename. uniqueId is stable across renames and is what the for-loop
-   * downstream uses for UUID generation, so they're the same identity
-   * notion.
-   */
-  deregisterAccessories(Devices: DEVICE[]) {
-    const currentUniqueIds = new Set(Devices.map((d) => d.uniqueId));
-
-    const orphans = this.accessories.filter((accessory) => {
-      const uniqueId = accessory.context?.device?.uniqueId;
-      return !uniqueId || !currentUniqueIds.has(uniqueId);
-    });
-
-    orphans.forEach((accessory) => {
-      this.log.info(`De-registering accessory [${accessory.displayName}]. It was either not found in the API response, `
-        + 'or the sensor type has been disabled in the plugin configuration');
-      this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-      // Keep this.accessories in sync with HAP so the for-loop downstream
-      // doesn't try to "restore" something we just unregistered.
-      const idx = this.accessories.indexOf(accessory);
-      if (idx >= 0) {
-        this.accessories.splice(idx, 1);
-      }
-    });
-  }
-
   async discoverDevices(): Promise<void> {
-    // Flag-gated v2 reconciler. Row-driven construction + routing,
-    // default ON since beta.17 (GA #65); explicit opt-outs keep the
-    // v1.6.0 path. See discoverDevicesV2 for the full contract.
-    if (this.sensorMapV2) {
-      await this.discoverDevicesV2();
-      return;
-    }
-    try {
-
-      const Devices = await this.fetchDevices();
-
-      // if no devices were returned from the AWN API we can assume that either the user has no devices or the API is down
-      if (!Devices) {
-        this.log.debug('No devices returned from the AWN API. Retrying in 60 seconds');
-        await this.sleep(60000);
-        return this.discoverDevices();
-      }
-
-      this.log.debug(`TEMPERATURE SENSORS: ${this.config.temperatureSensors}`);
-      this.log.debug(`HUMIDITY SENSORS: ${this.config.humiditySensors}`);
-      this.log.debug(`BAROMETRIC SENSORS: ${this.config.barometricSensors}`);
-      this.log.debug(`WIND SENSORS: ${this.config.windSensors}`);
-      this.log.debug(`SOLAR RADIATION SENSORS: ${this.config.solarRadiationSensors}`);
-
-      if (Devices) {
-        // remove any existing accessories that arent returned by the API
-        this.deregisterAccessories(Devices);
-
-        // loop over the discovered devices and register each one if it has not already been registered
-        for (const device of Devices) {
-
-          const uuid = this.api.hap.uuid.generate(device.uniqueId);
-          const existingAccessory = this.accessories.find(accessory => accessory.UUID === uuid);
-          let accessory: PlatformAccessory;
-
-          if (existingAccessory) {
-            this.log.info('Restoring existing accessory from cache:', existingAccessory.displayName);
-            // Update the HAP-level displayName (the AccessoryInformation
-            // Name backing field) so the cache file picks up the new
-            // station-derived name and the Home app shows it on the
-            // accessory tile. context.device alone is just our private
-            // bookkeeping; without this assignment, the underlying HAP
-            // Accessory keeps the original displayName it had when it
-            // was first registered.
-            if (existingAccessory.displayName !== device.displayName) {
-              this.log.info(`Renaming accessory: "${existingAccessory.displayName}" -> "${device.displayName}"`);
-              existingAccessory.displayName = device.displayName;
-            }
-            // Unconditionally set the AccessoryInformation Name
-            // characteristic to the current displayName on every
-            // restore. This is what Apple Home reads for the tile when
-            // the user hasn't explicitly renamed the accessory via
-            // Home.app. We do this every restore (not just when the
-            // displayName diverged) because earlier beta versions of
-            // this plugin updated `accessory.displayName` without
-            // updating the HAP-side Name characteristic — accessories
-            // touched by those betas have a stale Name characteristic
-            // even though `displayName` is already correct. This
-            // unconditional update is idempotent and pushes the
-            // correct value to HAP on every restart.
-            existingAccessory.getService(this.Service.AccessoryInformation)
-              ?.updateCharacteristic(this.Characteristic.Name, device.displayName);
-            existingAccessory.context.device = device;
-            this.api.updatePlatformAccessories([existingAccessory]);
-            accessory = existingAccessory;
-          } else {
-            this.log.info('Adding new accessory:', device.displayName);
-            accessory = new this.api.platformAccessory(device.displayName, uuid);
-            accessory.context.device = device;
-          }
-
-          const wrapper = this.createSensorWrapper(accessory);
-          if (wrapper) {
-            this.wrappers.set(device.uniqueId, wrapper);
-            // Seed the freshly-constructed wrapper with the current
-            // value so HomeKit has something to display until the
-            // first realtime/poll tick fills it in. This runs AFTER
-            // the subclass constructor returns, so subclass-specific
-            // formatter state (units, etc.) is fully initialized by
-            // now — extended sensors' formatValue calls are safe.
-            // Native wrappers also self-seed in their constructors,
-            // so this is a harmless duplicate for them; for extended
-            // sensors, this is the ONLY seed path. See the comment
-            // in ExtendedSensorBase for why.
-            if (typeof device.value === 'number') {
-              try {
-                wrapper.setValue(device.value);
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                this.log.warn(`Initial value seed failed for ${device.displayName}: ${message}`);
-              }
-            }
-          }
-
-          if (!existingAccessory) {
-            this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-          }
-        }
-      }
-
-      // Now that all wrappers are registered, choose how to keep them
-      // updated (polling vs realtime). See startDataSource().
-      this.startDataSource();
-    } catch(error) {
-      let message;
-      if (error instanceof Error) {
-        message = error.message;
-      } else {
-        message = String(error);
-      }
-      this.log.error('ERROR:', message);
-    }
+    return this.discoverDevicesV2();
   }
 
   /**
@@ -1094,9 +361,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
    * coerce to polling and warn — the user's intent ("live value in
    * tile") is preserved at a slightly slower cadence, which is the right
    * trade-off for an invisible side effect like battery drain.
-   *
-   * Shared by the v1.6.0 path and the v2 reconciler; the poll/realtime
-   * fanout branches on `this.v2Routing` presence downstream.
    */
   private startDataSource(): void {
     let dataSource = this.config.dataSource === 'realtime' ? 'realtime' : 'polling';
@@ -1119,10 +383,7 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   }
 
   /**
-   * Flag-gated v2 reconciler (finding-#4 Stage 4, first commit). Runs in
-   * place of the v1.6.0 discoverDevices path when `sensorMapV2` is on
-   * (default ON since beta.17; the explicit opt-out selects the
-   * v1.6.0 path).
+   * Reconcile both legacy and converted configurations.
    *
    * Pipeline:
    *   1. Fetch the raw AWN station payloads; apply stationFilter.
@@ -2191,71 +1452,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   }
 
   /**
-   * Construct the right sensor-type wrapper for an accessory based on
-   * the cached context.device.type. Returns the wrapper so the platform
-   * can index it by uniqueId for the poll-and-distribute loop.
-   */
-  private createSensorWrapper(accessory: PlatformAccessory): SensorAccessory | undefined {
-    switch (accessory.context.device.type) {
-      // Native HomeKit services (v1.x baseline)
-      case 'Temperature':
-        return new TemperatureAccessory(this, accessory);
-      case 'Humidity':
-        return new HumidityAccessory(this, accessory);
-      case 'Solar Radiation':
-        return new SolarRadiationAccessory(this, accessory);
-      case 'CO2':
-        return new Co2Accessory(this, accessory);
-      case 'PM2.5':
-      case 'PM10':
-        return new AirQualityAccessory(this, accessory);
-
-      // Extended sensors (v1.5.0) — MotionSensor + custom characteristics.
-      case 'WindSpeed':
-        return new WindSpeedAccessory(this, accessory);
-      case 'WindGust':
-        return new WindGustAccessory(this, accessory);
-      case 'WindMaxDailyGust':
-        return new WindMaxDailyGustAccessory(this, accessory);
-      case 'WindDirection':
-        return new WindDirectionAccessory(this, accessory);
-      case 'WindDirection10m':
-        return new WindDirection10mAccessory(this, accessory);
-      case 'RainRate':
-        return new RainRateAccessory(this, accessory);
-      case 'RainEvent':
-        return new RainEventAccessory(this, accessory);
-      case 'RainDaily':
-        return new RainDailyAccessory(this, accessory);
-      case 'RainWeekly':
-        return new RainWeeklyAccessory(this, accessory);
-      case 'RainMonthly':
-        return new RainMonthlyAccessory(this, accessory);
-      case 'RainYearly':
-        return new RainYearlyAccessory(this, accessory);
-      case 'LastRain':
-        return new LastRainAccessory(this, accessory);
-      case 'PressureRelative':
-        return new PressureRelativeAccessory(this, accessory);
-      case 'PressureAbsolute':
-        return new PressureAbsoluteAccessory(this, accessory);
-      case 'UV':
-        return new UvAccessory(this, accessory);
-      case 'LightningDay':
-        return new LightningDayAccessory(this, accessory);
-      case 'LightningHour':
-        return new LightningHourAccessory(this, accessory);
-      case 'LightningDistance':
-        return new LightningDistanceAccessory(this, accessory);
-      case 'LightningLastStrike':
-        return new LightningLastStrikeAccessory(this, accessory);
-
-      default:
-        return undefined;
-    }
-  }
-
-  /**
    * Start the platform-level poll timer. One timer covers every
    * accessory: on each tick we fetch the full devices payload from AWN
    * once and fan the values out to wrappers via setValue(). Previously
@@ -2335,19 +1531,8 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
       }
       return;
     }
-    const Devices = await this.fetchDevices();
-    if (!Devices) {
-      return;
-    }
-    this.distribute(Devices);
   }
 
-  /**
-   * Common fanout used by both the polling and realtime data sources.
-   * Looks up each update's wrapper by uniqueId; values for sensors we
-   * never registered (unknown sensor types, excluded by config, etc.)
-   * are silently ignored.
-   */
   private distribute(updates: Array<{ uniqueId: string; value: unknown; batteryLow?: boolean }>): void {
     // v2 path (realtime): reshape the pre-digested updates into raw
     // station payloads and route them through the SAME distributeViaRouting
@@ -2355,25 +1540,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     if (this.v2Routing) {
       this.distributeViaV2Routing(this.updatesToStationPayloads(updates));
       return;
-    }
-    for (const update of updates) {
-      // The v1 (flag-off) path drops the ENTIRE non-numeric sensor
-      // update — both the value AND its bundled battery side effect —
-      // matching published 1.7.3 (PR #67 review R3-F2). Guarding only
-      // setValue would let a non-numeric update still flip the legacy
-      // wrapper's battery state, which 1.7.3 never does. Independent
-      // legacy battery updates would be a deliberate behavior change,
-      // not an incidental effect of the v2 transport widening.
-      if (typeof update.value !== 'number') {
-        continue;
-      }
-      const wrapper = this.wrappers.get(update.uniqueId);
-      if (wrapper) {
-        wrapper.setValue(update.value);
-        if (update.batteryLow !== undefined && wrapper.setBatteryLow) {
-          wrapper.setBatteryLow(update.batteryLow);
-        }
-      }
     }
   }
 }

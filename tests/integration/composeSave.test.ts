@@ -390,19 +390,16 @@ describe('structural confirmation digest (PR C / finding 5)', () => {
 });
 
 describe('v2-flag gate on saves (review #45 P1-1)', () => {
-  it('a save with an EXPLICIT opt-out is refused — the preview still works (post-flip: absent flag saves fine)', async () => {
+  it('allows preview and save with a retired switch', async () => {
     const flagOff = { ...LEGACY_BLOCK, _sensorMapV2: false } as Record<string, unknown>;
     const rig = makeRig(flagOff);
     discoveryStore(rig);
     const preview = await handlePreviewSave(rig.deps, { cachedAccessoryUniqueIds: [], base: flagOff });
-    expect(preview.ok).toBe(true); // dry runs are how users decide to remove the opt-out
-    const save = await handleComposeSave(rig.deps, { cachedAccessoryUniqueIds: [], base: flagOff });
-    expect(save.ok).toBe(false);
-    if (!save.ok) {
-      expect(save.error.code).toBe('v2-flag-off');
-      expect(save.error.message).toContain('restart Homebridge');
-    }
-    expect(existsSync(path.join(rig.persistDir, LEGACY_SNAPSHOT_FILE))).toBe(false);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) throw new Error(preview.error.code);
+    const save = await commitFor(rig, { base: flagOff, confirmDigest: preview.digest });
+    expect(save.ok).toBe(true);
+    expect(existsSync(path.join(rig.persistDir, LEGACY_SNAPSHOT_FILE))).toBe(true);
   });
 });
 

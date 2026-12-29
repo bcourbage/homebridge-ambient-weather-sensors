@@ -1,6 +1,5 @@
 import { API, Characteristic, DynamicPlatformPlugin, Logger, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
 import { hapClean as sharedHapClean } from './sensorMap/displayName.js';
-import { DEVICE } from './types.js';
 /**
  * Re-export of the HAP Name sanitizer. Kept exported here for tests
  * that were written against `platform.hapClean` before the helper
@@ -38,18 +37,13 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
     readonly Service: typeof Service;
     readonly Characteristic: typeof Characteristic;
     readonly accessories: PlatformAccessory[];
-    private readonly wrappers;
-    private readonly loggedExcludeHits;
-    private readonly loggedIncludeMisses;
     private readonly loggedStationFilterDrops;
     private warnedStationFilterEmpty;
     private loggedStationFilterSummary;
-    private readonly loggedBatterySuppressions;
     private readonly loggedDiscoveredStations;
     private pollTimer;
     private realtimeSource;
     private readonly safeModeBindings;
-    private readonly sensorMapV2;
     private v2Routing;
     private v2EffectiveMap;
     private readonly loggedPreservedAccessories;
@@ -59,94 +53,12 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
     private catalogAdopted;
     /**
      * The catalog version the BATTERY DECODER runs at (§19.6, PR #67
-     * review F6). The vendor-inverted polarity is a v2-runtime behavior:
-     * it applies only when the v2 sensor-map is actually driving. The
-     * flag-off (opt-out) path and safe mode keep the frozen legacy
-     * decode (version 1) even when the config retains a catalog-3 stamp
-     * (which survives the documented marker-deletion rollback).
+     * review F6). Only safe mode uses the frozen version 1 decoder.
      */
     private decoderAdopted;
     constructor(log: Logger, config: PlatformConfig, api: API);
     configureAccessory(accessory: PlatformAccessory): void;
-    determineSensorType(sensor: string): string;
-    /**
-     * Compose a HAP-clean accessory displayName from station + sensor
-     * metadata.
-     *
-     * Single-station setups (the vast majority) get just the sensor
-     * label — e.g. "Indoor Temperature" — so the Apple Home tile reads
-     * cleanly without a station prefix. Multi-station setups get the
-     * prefix to disambiguate — e.g. "Backyard Station Indoor
-     * Temperature" — falling back to `${mac_no_colons} ${sensor_label}`
-     * if the user hasn't set a station name on ambientweather.net.
-     *
-     * Why the split: Apple Home's tile only honors a custom Name field
-     * after the user explicitly renames via the Home app (the rename
-     * action flips an internal "user-confirmed" flag; programmatic
-     * `setCharacteristic` from the accessory side doesn't). Until then,
-     * the tile shows `accessory.displayName` verbatim. So for the
-     * single-station case where the station prefix is redundant, we
-     * have to drop it at the displayName level — not at the service
-     * Name level — to get clean tiles by default.
-     *
-     * City/state are intentionally NOT included even though the API
-     * supplies them: HomeKit's room/home hierarchy already gives users a
-     * place to express location, and dragging the geocoded address into
-     * every accessory name produces redundant noise on the device tile.
-     *
-     * Truncates from the right to HAP 2.x's 64-character `Name` limit.
-     */
-    composeDisplayName(obj: {
-        macAddress: string;
-        info?: {
-            name?: string;
-        };
-    }, sensorKey: string, isMultiStation: boolean): string;
-    /**
-     * Parse `excludeSensors` entries that target battery sub-services
-     * specifically, rather than entire accessories. Three forms are
-     * accepted, all resolving to a set of AWN battery field names to
-     * suppress:
-     *
-     *   - "<friendly name>-batt"  e.g. "Lightning Strikes Today-batt"
-     *   - "<sensorKey>-batt"      e.g. "lightning_distance-batt"
-     *   - "<battery field>"       e.g. "batt_lightning"
-     *
-     * Any sensor name (friendly or raw) sharing a probe with the target
-     * battery resolves to the same field, so users don't need to know
-     * which accessory is the canonical Battery-sub-service host. The
-     * field-name form is direct and lets users skip the reverse lookup
-     * entirely.
-     *
-     * The primary use case is working around upstream AWN API bugs that
-     * report a battery as low even with known-good cells (e.g.
-     * `batt_lightning` for the WH31L lightning sensor — see README).
-     *
-     * Note: entries that target whole accessories (no `-batt` suffix,
-     * not a battery field name) continue to flow through the existing
-     * per-accessory exclude path; they're not consumed here. So users
-     * can mix battery-suppression entries with accessory-exclusion
-     * entries in the same list freely.
-     */
-    private buildSuppressedBatteries;
-    parseDevices(json: any): DEVICE[];
     sleep: (delay: any) => Promise<unknown>;
-    fetchDevices(): any;
-    /**
-     * Unregister any cached accessories whose underlying sensor is no
-     * longer present in the API response (or has been excluded via
-     * `excludeSensors` / a per-type toggle being turned off). Matching is
-     * by `context.device.uniqueId` — the stable `${mac}-${sensorKey}`
-     * identifier — rather than by `displayName`. Matching by displayName
-     * caused a regression where any change to the naming convention (e.g.
-     * the colon-strip in HB2 compat, or the station-name rollout in this
-     * branch) made every cached accessory look like an orphan and got
-     * them all unregistered from HAP on the first restart after the
-     * rename. uniqueId is stable across renames and is what the for-loop
-     * downstream uses for UUID generation, so they're the same identity
-     * notion.
-     */
-    deregisterAccessories(Devices: DEVICE[]): void;
     discoverDevices(): Promise<void>;
     /**
      * Choose how to keep the registered wrappers updated. Two data-source
@@ -169,16 +81,10 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
      * coerce to polling and warn — the user's intent ("live value in
      * tile") is preserved at a slightly slower cadence, which is the right
      * trade-off for an invisible side effect like battery drain.
-     *
-     * Shared by the v1.6.0 path and the v2 reconciler; the poll/realtime
-     * fanout branches on `this.v2Routing` presence downstream.
      */
     private startDataSource;
     /**
-     * Flag-gated v2 reconciler (finding-#4 Stage 4, first commit). Runs in
-     * place of the v1.6.0 discoverDevices path when `sensorMapV2` is on
-     * (default ON since beta.17; the explicit opt-out selects the
-     * v1.6.0 path).
+     * Reconcile both legacy and converted configurations.
      *
      * Pipeline:
      *   1. Fetch the raw AWN station payloads; apply stationFilter.
@@ -385,12 +291,6 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
      */
     private safeModePollAndDistribute;
     /**
-     * Construct the right sensor-type wrapper for an accessory based on
-     * the cached context.device.type. Returns the wrapper so the platform
-     * can index it by uniqueId for the poll-and-distribute loop.
-     */
-    private createSensorWrapper;
-    /**
      * Start the platform-level poll timer. One timer covers every
      * accessory: on each tick we fetch the full devices payload from AWN
      * once and fan the values out to wrappers via setValue(). Previously
@@ -412,11 +312,5 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
      * this tick — HomeKit will keep showing the last known value.
      */
     private pollAndDistribute;
-    /**
-     * Common fanout used by both the polling and realtime data sources.
-     * Looks up each update's wrapper by uniqueId; values for sensors we
-     * never registered (unknown sensor types, excluded by config, etc.)
-     * are silently ignored.
-     */
     private distribute;
 }

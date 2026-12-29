@@ -78,10 +78,10 @@ describe('handleGetStatus', () => {
     expect(r.v2Flag.source).toBe('default');
   });
 
-  it('reports an explicit opt-out', async () => {
+  it('ignores retired config switches', async () => {
     const r = await handleGetStatus(deps(), { config: { _sensorMapV2: false } });
-    expect(r.v2Flag.enabled).toBe(false);
-    expect(r.v2Flag.source).toBe('opted-out');
+    expect(r.v2Flag.enabled).toBe(true);
+    expect(r.v2Flag.source).toBe('default');
   });
 
   it('env source wins when both env and config are set', async () => {

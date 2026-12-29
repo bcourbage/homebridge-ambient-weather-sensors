@@ -34,7 +34,6 @@ import { sensorMapShapeError, type EffectiveMapConfig } from '../dist/sensorMap/
 import { NON_TRIGGERING_MEASUREMENTS, STATION_MAC_REGEX } from '../dist/sensorMap/validation.js';
 import { filterStationInventory, indeterminateFilterStations, latestDiscoveryStationNames } from '../dist/sensorMap/stationMatch.js';
 import { composeRowDisplayName } from '../dist/sensorMap/displayName.js';
-import { v2ConstructionEnabled } from '../dist/sensorMap/v2Flag.js';
 import {
   loadDiscoveryStore,
 } from '../dist/sensorMap/persistence/discoveryStore.js';
@@ -193,11 +192,7 @@ function extractConfig(payload: unknown): ConfigInputShape {
   return {};
 }
 
-/**
- * Post-flip (GA #65): v2 construction is the DEFAULT. The source
- * distinguishes only the explicit opt-outs — 'default' and 'env' mean
- * enabled; 'opted-out' means an explicit config/env disable.
- */
+// Keep the status response compatible with older clients.
 function detectV2FlagSource(
   config: ConfigInputShape | undefined,
   env: NodeJS.ProcessEnv,
@@ -205,9 +200,7 @@ function detectV2FlagSource(
   if (env.SENSOR_MAP_V2 === '1' || env.SENSOR_MAP_V2 === 'true') {
     return 'env';
   }
-  return v2ConstructionEnabled({ env, config: (config as Record<string, unknown>) ?? {} })
-    ? 'default'
-    : 'opted-out';
+  return 'default';
 }
 
 // ---- Compose-save boundary (GA task #67 / finding 5) ---------------
@@ -1236,28 +1229,6 @@ async function composeSaveInternal(
   }
   const { block, effectiveBlock, settingsChanged, modeResult, effectiveMap, canonical, stampsResolved } = r.ctx;
 
-  // ---- 7b2. V2 OPT-OUT GATE (review #45 P1-1): saving converts the
-  //           configuration to v2, and a v2 config on an installation
-  //           that explicitly opts out of the v2 runtime is exactly
-  //           the dangerous state the rollback docs warn about (the
-  //           v1.6 pipeline cannot read sensorMap and can deregister
-  //           cached accessories). The editor is read-only client-side
-  //           under the opt-out; this is the fail-closed server
-  //           backstop. Previews stay available — a dry run is how
-  //           users decide whether to remove the opt-out.
-  if (detectV2FlagSource(block as ConfigInputShape, deps.env ?? process.env) === 'opted-out') {
-    return {
-      ok: false,
-      error: {
-        code: 'v2-flag-off',
-        message: 'This installation explicitly opts out of the sensor-map runtime (_sensorMapV2: false or '
-          + 'SENSOR_MAP_V2=0), so the runtime would not read a saved sensor map — and a v2 configuration with the '
-          + 'opt-out active can deregister cached accessories. Remove the opt-out, restart Homebridge, and retry. '
-          + 'Nothing was written.',
-      },
-    };
-  }
-
   // ---- 7b3. CONFIGURATION-COPY DRIFT GATE (review #47 P1-1):
   //           persistence replaces HB UI X's in-memory config with the
   //           disk-derived composed block, so any divergence in that
@@ -2084,15 +2055,6 @@ export async function handleGetEditorState(
   // no separate push, or safe mode would show the banner twice.
   for (const w of modeResult.warnings) {
     warnings.push({ severity: 'warning', code: 'config-mode', message: w });
-  }
-  if (!v2FlagEnabled && modeResult.mode !== 'safe-mode') {
-    warnings.push({
-      severity: 'warning',
-      code: 'v2-flag-off',
-      message: 'This installation explicitly opts out of the sensor-map runtime, so the table below is a preview '
-        + 'and saving is disabled. Remove the opt-out (_sensorMapV2: false or SENSOR_MAP_V2=0) and restart '
-        + 'Homebridge to edit for real.',
-    });
   }
   if (modeResult.mode === 'safe-mode') {
     return {

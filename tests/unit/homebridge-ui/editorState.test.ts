@@ -487,17 +487,13 @@ describe('/editor-state — mirrorState (review #45 round 4)', () => {
 });
 
 describe('/editor-state — v2-flag gating (review #45 P1-1)', () => {
-  it('explicit opt-out: editorAvailable false with a directing banner (rows still preview)', async () => {
-    // Post-flip a BARE config is v2-enabled; only the explicit
-    // opt-out disables the editor.
+  it('retired switches leave the editor writable', async () => {
     const rig = makeRig([{ ...LEGACY_BLOCK, _sensorMapV2: false }]);
     discoveryStore(rig, [{ mac: MAC, dataPoint: 'tempf' }]);
     const dto = await handleGetEditorState(rig.deps, {});
-    expect(dto.v2FlagEnabled).toBe(false);
-    expect(dto.editorAvailable).toBe(false);
-    const banner = dto.warnings.find(w => w.code === 'v2-flag-off');
-    expect(banner).toBeDefined();
-    expect(banner?.message).toContain('restart Homebridge');
+    expect(dto.v2FlagEnabled).toBe(true);
+    expect(dto.editorAvailable).toBe(true);
+    expect(dto.warnings.some(w => w.code === 'v2-flag-off')).toBe(false);
     expect(dto.rows.length).toBeGreaterThan(0); // the preview stays useful
   });
 
