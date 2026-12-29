@@ -248,8 +248,11 @@ re-pairing is needed.
 
 The ten minutes start when the plugin receives a valid reading. A newer
 station timestamp restarts the timer, even if the station and Homebridge
-clocks disagree. Repeated or older timestamps do not count. When timestamps
-are absent, the plugin uses arrival time and cannot detect replays.
+clocks disagree. Repeated timestamps never restart the timer. If the station
+clock moves backward, the sensor can recover once it expires and the plugin
+sees two valid readings with increasing timestamps on the corrected clock.
+Battery updates follow the corrected clock too. Without timestamps, the
+plugin uses arrival time and cannot detect replays.
 
 After a restart, the first valid reading sets a new baseline. If a station
 is offline, its last reading may appear current for up to ten minutes.

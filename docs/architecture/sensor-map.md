@@ -553,6 +553,15 @@ the first sample establishes a new baseline even during an outage.
 Offline reports advance ordering without renewing the timer, so an older
 healthy sample cannot clear a newer fault. Battery fields have independent
 ordering and never extend sensor deadlines.
+
+A timestamp below the last accepted timestamp can indicate a clock correction.
+Track it per sensor without renewing the timer. After expiry, a second valid
+sample advancing from that lower timestamp establishes a new baseline. The
+first sample may arrive before expiry. Battery ordering resets with the
+sensor so the same packet can update both. An unchanged timestamp cannot
+restore service. An advancing replay cannot be distinguished from a corrected
+station clock using the station timestamp alone.
+
 At ten minutes the existing measurement
 characteristics return HAP communication failures. State sensors also notify
 subscribers through the existing StatusFault characteristic. A valid update clears the

@@ -577,6 +577,59 @@ describe('HomeKit observation freshness', () => {
     }
   });
 
+  it.each([
+    ['one future sample', 86400000, 0],
+    ['one-hour backward step', 0, -3600000],
+  ] as const)('recovers sensor and battery ordering after %s', async (_label, jump, offset) => {
+    const now = Date.now();
+    const live = await boot(rig(), [station({ tempf: 68, battout: 0, dateutc: now - 1000 })]);
+    const a = live.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+    const low = lowBattery(a);
+    vi.useFakeTimers();
+    try {
+      live.push(MAC, { tempf: 77, battout: 0, dateutc: now + jump });
+      const corrected = now + offset;
+      for (let i = 1; i <= 4; i++) {
+        vi.advanceTimersByTime(120000);
+        await live.poll([station({ tempf: 32, battout: 1, dateutc: corrected + i * 120000 })]);
+      }
+      await expect(reading(a).handleGetRequest()).resolves.toBe(25);
+      expect(lowBattery(a)).toBe(low);
+      vi.advanceTimersByTime(120000);
+      await expect(reading(a).handleGetRequest()).rejects.toBe(unavailable);
+      live.push(MAC, { tempf: 50, battout: 1, dateutc: corrected + 600000 });
+      await expect(reading(a).handleGetRequest()).resolves.toBe(10);
+      expect(lowBattery(a)).not.toBe(low);
+      await live.poll([station({ tempf: 32, battout: 0, dateutc: corrected + 480000 })]);
+      await expect(reading(a).handleGetRequest()).resolves.toBe(10);
+      expect(lowBattery(a)).not.toBe(low);
+      await live.poll([station({ tempf: 68, battout: 0, dateutc: corrected + 720000 })]);
+      await expect(reading(a).handleGetRequest()).resolves.toBe(20);
+      expect(lowBattery(a)).toBe(low);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps repeated and descending timestamps unavailable after expiry', async () => {
+    const now = Date.now();
+    const live = await boot(rig(), [station({ tempf: 68, dateutc: now })]);
+    const temp = reading(live.api.registered.find(a => uid(a).endsWith('-tempf'))!);
+    vi.useFakeTimers();
+    try {
+      live.push(MAC, { tempf: 77, dateutc: now + 10000 });
+      vi.advanceTimersByTime(600000);
+      for (const delta of [10000, 10000, 0, 0, -1000, -1000]) {
+        live.push(MAC, { tempf: 32, dateutc: now + delta });
+        await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      }
+      live.push(MAC, { tempf: 50, dateutc: now + 1000 });
+      await expect(temp.handleGetRequest()).resolves.toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('expires only silent sensors, ignores replay and invalid data, and cancels timers at shutdown', async () => {
     const live = await boot(rig(), [station({ tempf: 68 }), station({ tempf: 32 }, OTHER)]);
     const temp = reading(live.api.registered.find(a => uid(a).toUpperCase() === MAC.toUpperCase() + '-TEMPF')!);

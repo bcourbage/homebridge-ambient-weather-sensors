@@ -75,8 +75,22 @@ export class Freshness {
             return;
         }
         if (at !== undefined && reading.observed !== undefined && at <= reading.observed) {
-            return;
+            // Track a possible clock correction without refreshing a live sensor.
+            // A repeated high point or an offline report breaks the sequence.
+            if (at === reading.observed || !valid) {
+                reading.correctionCandidate = undefined;
+                return;
+            }
+            const previous = reading.correctionCandidate;
+            reading.correctionCandidate = at;
+            if (!reading.stale || previous === undefined || at <= previous) {
+                return;
+            }
+            // Sensor routing precedes battery routing. Allow this same sample's
+            // battery field, but reject older packets even if it has no battery.
+            reading.batteryObserved = at - 1;
         }
+        reading.correctionCandidate = undefined;
         // An offline state is newer evidence too. An older healthy sample
         // must not undo it, but only valid readings renew the local timer.
         if (at !== undefined) {
