@@ -58,7 +58,8 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
     private decoderAdopted;
     constructor(log: Logger, config: PlatformConfig, api: API);
     configureAccessory(accessory: PlatformAccessory): void;
-    sleep: (delay: any) => Promise<unknown>;
+    private readonly client;
+    sleep: (delay: number) => Promise<void>;
     discoverDevices(): Promise<void>;
     /**
      * Choose how to keep the registered wrappers updated. Two data-source
@@ -142,12 +143,7 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
      */
     private applyStationFilterV2;
     /**
-     * Fetch the raw AWN station payloads for the v2 path. Same endpoint,
-     * throttle handling, and content-type guard as `fetchDevices`, but
-     * returns the un-parsed per-station shape (macAddress + info + lastData)
-     * so the row-driven router can read every field — including the batt*
-     * datapoints `parseDevices` drops. Returns `undefined` on fetch/parse
-     * failure (caller retries), or `[]` for an empty/non-array response.
+     * Reject malformed snapshots before reconciliation or safe-mode updates.
      */
     private fetchRawStations;
     /**

@@ -1,3 +1,4 @@
+import { StationClient } from './stationClient.js';
 import * as path from 'path';
 import { promises as fs } from 'node:fs';
 
@@ -315,6 +316,7 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     // backoff doesn't fire after Homebridge has begun tearing down.
     this.api.on('shutdown', () => {
       log.debug('Executed shutdown callback');
+      this.client.stop();
       this.realtimeSource?.stop();
       if (this.pollTimer) {
         clearInterval(this.pollTimer);
@@ -334,7 +336,9 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     this.accessories.push(accessory);
   }
 
-  sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
+  private readonly client = new StationClient();
+
+  sleep = (delay: number) => this.client.sleep(delay);
 
   async discoverDevices(): Promise<void> {
     return this.discoverDevicesV2();
@@ -439,11 +443,17 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
         return;
       }
 
-      const fetched = await this.fetchRawStations();
-      if (!fetched) {
+      let fetched = await this.fetchRawStations();
+      while (!fetched && !this.client.stopped) {
         this.log.debug('No devices returned from the AWN API. Retrying in 60 seconds');
         await this.sleep(60000);
-        return this.discoverDevicesV2();
+        if (this.client.stopped) {
+          return;
+        }
+        fetched = await this.fetchRawStations();
+      }
+      if (!fetched || this.client.stopped) {
+        return;
       }
 
       const { uiState } = await this.initV2Persistence();
@@ -868,7 +878,9 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
         await this.appendStructuralNoticeV2(staged.row, staged.cachedSignature);
       }
 
-      this.startDataSource();
+      if (!this.client.stopped) {
+        this.startDataSource();
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log.error('ERROR:', message);
@@ -934,31 +946,16 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
   }
 
   /**
-   * Fetch the raw AWN station payloads for the v2 path. Same endpoint,
-   * throttle handling, and content-type guard as `fetchDevices`, but
-   * returns the un-parsed per-station shape (macAddress + info + lastData)
-   * so the row-driven router can read every field — including the batt*
-   * datapoints `parseDevices` drops. Returns `undefined` on fetch/parse
-   * failure (caller retries), or `[]` for an empty/non-array response.
+   * Reject malformed snapshots before reconciliation or safe-mode updates.
    */
   private async fetchRawStations(): Promise<RawStation[] | undefined> {
     this.log.debug('Fetching sensors from Ambient Weather API');
     try {
       const url = `https://rt.ambientweather.net/v1/devices?applicationKey=${this.config.applicationKey}&apiKey=${this.config.apiKey}`;
-      const response = await fetch(url);
-
-      if (response.status === 429) {
-        this.log.debug('429 throttle waiting 1000ms to retry');
-        await this.sleep(1000);
-        return this.fetchRawStations();
+      const data = await this.client.read(url, message => this.log.warn(message));
+      if (data === undefined) {
+        return undefined;
       }
-
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        throw new Error(`API response from AWN is not JSON.
-          This happens ocasionally due to the fragility of the AWN API and is usually resolved by retrying the request in a few minutes.`);
-      }
-
-      const data: unknown = await response.json();
       if (!Array.isArray(data)) {
         // Non-array body with a JSON content-type: a malformed snapshot,
         // not an empty inventory. v1.7's parseDevices treated non-array
@@ -1383,37 +1380,11 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
       this.log.debug('safe-mode: apiKey/applicationKey not set; skipping fetch.');
       return;
     }
-    const url = `https://rt.ambientweather.net/v1/devices?applicationKey=${this.config.applicationKey}&apiKey=${this.config.apiKey}`;
-    let response: Response;
-    try {
-      response = await fetch(url);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.log.debug(`safe-mode fetch failed: ${message}`);
+    const stations = await this.fetchRawStations();
+    if (!stations || this.client.stopped) {
       return;
     }
-    if (response.status === 429) {
-      // Throttled — just skip this tick; safe mode has no urgency.
-      return;
-    }
-    if (!response.headers.get('content-type')?.includes('application/json')) {
-      this.log.debug('safe-mode fetch: non-JSON response; skipping.');
-      return;
-    }
-    let stations: unknown;
-    try {
-      stations = await response.json();
-    } catch {
-      return;
-    }
-    if (!Array.isArray(stations)) {
-      return;
-    }
-    for (const station of stations) {
-      if (!station || typeof station !== 'object') {continue;}
-      const s = station as { macAddress?: unknown; lastData?: unknown };
-      if (typeof s.macAddress !== 'string') {continue;}
-      if (!s.lastData || typeof s.lastData !== 'object') {continue;}
+    for (const s of stations) {
       const mac = s.macAddress.toUpperCase();
       const lastData = s.lastData as Record<string, unknown>;
       // Iterate BOUND sensor uniqueIds only, not every raw field.
