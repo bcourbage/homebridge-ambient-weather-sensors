@@ -133,11 +133,9 @@ export class AmbientWeatherSensorsPlatform {
         // mode and every unstamped v2 config; safe mode never reads them.
         this.catalogBaseline = 1;
         this.catalogAdopted = 1;
-        this.freshness = new Freshness(message => this.log.warn(message));
+        this.freshness = new Freshness(this.Characteristic, message => this.log.warn(message));
         this.client = new StationClient();
         this.sleep = (delay) => this.client.sleep(delay);
-        const C = this.Characteristic;
-        this.freshness.include(C.CurrentTemperature, C.CurrentRelativeHumidity, C.CurrentAmbientLightLevel, C.AirQuality, C.PM10Density, C.PM2_5Density, C.CarbonDioxideLevel, C.CarbonDioxideDetected, C.LeakDetected, C.ContactSensorState, C.OccupancyDetected, C.SmokeDetected, C.MotionDetected);
         this.log.debug('Finished initializing platform:', this.config.platform);
         if (this.config._sensorMapV2 !== undefined || process.env.SENSOR_MAP_V2 !== undefined) {
             this.log.warn('The _sensorMapV2 and SENSOR_MAP_V2 switches are ignored since 2.1. Legacy settings are still supported.');

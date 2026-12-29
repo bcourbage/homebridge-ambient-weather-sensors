@@ -607,7 +607,7 @@ it('faults and recovers an existing safe-mode binding without changing its servi
   const services = cached.services.map(s => s.UUID);
   platform.configureAccessory(cached as never);
   api.emit('didFinishLaunching');
-  const temp = cached.getService(hap.Service.TemperatureSensor)!.getCharacteristic(hap.Characteristic.CurrentTemperature);
+  const temp = (cached.getService(hap.Service.TemperatureSensor) as hap.Service).getCharacteristic(hap.Characteristic.CurrentTemperature);
   const poll = async (data: Json) => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json([station(data)]));
     await (platform as unknown as { safeModePollAndDistribute(): Promise<void> }).safeModePollAndDistribute();
@@ -621,5 +621,27 @@ it('faults and recovers an existing safe-mode binding without changing its servi
     expect(api.unregistered).toEqual([]);
   } finally {
     api.emit('shutdown');
+  }
+});
+
+it('faults a silent leak sensor until a valid new observation arrives', async () => {
+  const live = await boot(rig({ sensorMap: [{ dataPoint: 'leak1', enabled: true }] }), [station({ leak1: 0 })]);
+  const service = live.api.registered[0].getService(hap.Service.LeakSensor) as hap.Service;
+  const leak = service.getCharacteristic(hap.Characteristic.LeakDetected);
+  const fault = service.getCharacteristic(hap.Characteristic.StatusFault);
+  vi.useFakeTimers();
+  try {
+    live.push(MAC, { leak1: 0 });
+    await expect(leak.handleGetRequest()).resolves.toBe(0);
+    vi.advanceTimersByTime(600000);
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+    await expect(leak.handleGetRequest()).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    live.push(MAC, { leak1: 2 });
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+    live.push(MAC, { leak1: 1 });
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.NO_FAULT);
+    await expect(leak.handleGetRequest()).resolves.toBe(1);
+  } finally {
+    vi.useRealTimers();
   }
 });

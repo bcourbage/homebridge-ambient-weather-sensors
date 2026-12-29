@@ -255,10 +255,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     public readonly api: API,
   ) {
 
-    const C = this.Characteristic;
-    this.freshness.include(C.CurrentTemperature, C.CurrentRelativeHumidity, C.CurrentAmbientLightLevel,
-      C.AirQuality, C.PM10Density, C.PM2_5Density, C.CarbonDioxideLevel, C.CarbonDioxideDetected,
-      C.LeakDetected, C.ContactSensorState, C.OccupancyDetected, C.SmokeDetected, C.MotionDetected);
     this.log.debug('Finished initializing platform:', this.config.platform);
 
     if (this.config._sensorMapV2 !== undefined || process.env.SENSOR_MAP_V2 !== undefined) {
@@ -346,7 +342,7 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  private readonly freshness = new Freshness(message => this.log.warn(message));
+  private readonly freshness = new Freshness(this.Characteristic, message => this.log.warn(message));
 
   private readonly client = new StationClient();
 

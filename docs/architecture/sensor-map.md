@@ -547,7 +547,8 @@ Discovery, REST and realtime share a deadline per station and data point.
 Safe mode updates only existing bindings. A cached value never renews the
 deadline. The plugin uses dateutc (milliseconds), then date (ISO), then
 receipt time when both are absent. At ten minutes the existing measurement
-characteristics return HAP communication failures. A valid update clears the
+characteristics return HAP communication failures. State sensors also notify
+subscribers through the existing StatusFault characteristic. A valid update clears the
 error through normal characteristic writes. This does not change the service
 graph, remove an accessory or synthesize a threshold event. Shutdown cancels
 deadlines, pending REST requests and retry waits.

@@ -1,4 +1,4 @@
-import type { PlatformAccessory } from 'homebridge';
+import type { Characteristic, PlatformAccessory } from 'homebridge';
 import { VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID } from './extendedSensors/customCharacteristics.js';
 
 export const MAX_AGE = 10 * 60_000;
@@ -26,7 +26,18 @@ export class Freshness {
   private readonly readings = new Map<string, Reading>();
   private stopped = false;
 
-  constructor(private readonly warn: (message: string) => void) {}
+  private readonly measurements = new Set([VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID]);
+
+  constructor(private readonly types: typeof Characteristic, private readonly warn: (message: string) => void) {
+    const C = types;
+    for (const type of [C.CurrentTemperature, C.CurrentRelativeHumidity, C.CurrentAmbientLightLevel,
+      C.AirQuality, C.PM10Density, C.PM2_5Density, C.CarbonDioxideLevel, C.CarbonDioxideDetected,
+      C.LeakDetected, C.ContactSensorState, C.OccupancyDetected, C.SmokeDetected, C.MotionDetected]) {
+      if (type?.UUID) {
+        this.measurements.add(type.UUID);
+      }
+    }
+  }
 
   watch(id: string, accessory: PlatformAccessory): void {
     if (this.stopped) {
@@ -69,20 +80,17 @@ export class Freshness {
     // Only touch existing readings. Never add services, change names,
     // synthesize motion or alter battery and last-update metadata.
     for (const service of reading.accessory.services) {
+      if (!service.characteristics.some(c => this.measurements.has(c.UUID))) {
+        continue;
+      }
+      // State sensors already expose StatusFault. Notify subscribers too,
+      // leaving the original alarm value untouched until a valid update.
+      const fault = this.types.StatusFault;
+      service.characteristics.find(c => c.UUID === fault.UUID)?.updateValue(fault.GENERAL_FAULT);
       for (const characteristic of service.characteristics) {
         if (this.measurements.has(characteristic.UUID)) {
           characteristic.updateValue(new Error('Stale Ambient Weather reading'));
         }
-      }
-    }
-  }
-
-  private readonly measurements = new Set([VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID]);
-
-  include(...types: Array<{ UUID: string }>): void {
-    for (const type of types) {
-      if (type?.UUID) {
-        this.measurements.add(type.UUID);
       }
     }
   }

@@ -12,11 +12,20 @@ export function observationTime(data) {
 }
 /** A cached value is not evidence of a new observation. */
 export class Freshness {
-    constructor(warn) {
+    constructor(types, warn) {
+        this.types = types;
         this.warn = warn;
         this.readings = new Map();
         this.stopped = false;
         this.measurements = new Set([VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID]);
+        const C = types;
+        for (const type of [C.CurrentTemperature, C.CurrentRelativeHumidity, C.CurrentAmbientLightLevel,
+            C.AirQuality, C.PM10Density, C.PM2_5Density, C.CarbonDioxideLevel, C.CarbonDioxideDetected,
+            C.LeakDetected, C.ContactSensorState, C.OccupancyDetected, C.SmokeDetected, C.MotionDetected]) {
+            if (type?.UUID) {
+                this.measurements.add(type.UUID);
+            }
+        }
     }
     watch(id, accessory) {
         if (this.stopped) {
@@ -56,17 +65,17 @@ export class Freshness {
         // Only touch existing readings. Never add services, change names,
         // synthesize motion or alter battery and last-update metadata.
         for (const service of reading.accessory.services) {
+            if (!service.characteristics.some(c => this.measurements.has(c.UUID))) {
+                continue;
+            }
+            // State sensors already expose StatusFault. Notify subscribers too,
+            // leaving the original alarm value untouched until a valid update.
+            const fault = this.types.StatusFault;
+            service.characteristics.find(c => c.UUID === fault.UUID)?.updateValue(fault.GENERAL_FAULT);
             for (const characteristic of service.characteristics) {
                 if (this.measurements.has(characteristic.UUID)) {
                     characteristic.updateValue(new Error('Stale Ambient Weather reading'));
                 }
-            }
-        }
-    }
-    include(...types) {
-        for (const type of types) {
-            if (type?.UUID) {
-                this.measurements.add(type.UUID);
             }
         }
     }

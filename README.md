@@ -237,7 +237,8 @@ Failed requests leave cached accessories in place.
 
 After ten minutes without a valid observation for a sensor, HomeKit reads
 return a communication error and Apple Home may show **No Response**.
-Other sensors keep working. Check the station connection, probe battery and
+State sensors such as leak detectors also report a fault. Other sensors
+keep working. Check the station connection, probe battery and
 Homebridge log. A fresh reading restores that sensor automatically. No
 re-pairing is needed.
 
