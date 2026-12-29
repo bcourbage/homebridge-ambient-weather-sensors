@@ -143,7 +143,7 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
      */
     private applyStationFilterV2;
     /**
-     * Reject malformed snapshots before reconciliation or safe-mode updates.
+     * Only safe mode can consume a partial snapshot. It never reconciles the inventory.
      */
     private fetchRawStations;
     /**
