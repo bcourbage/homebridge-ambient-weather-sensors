@@ -111,9 +111,10 @@ const READ_ONLY_STORE: ReadStoreOptions = { quarantineCorrupt: false };
 
 export interface StatusPayload {
   version: string;
+  /** Retained for older clients. The sensor map is always enabled. */
   v2Flag: {
-    enabled: boolean;
-    source: 'env' | 'default' | 'opted-out';
+    enabled: true;
+    source: 'env' | 'default';
   };
   configMode: 'legacy' | 'v2' | 'safe-mode';
   configWarnings: string[];
@@ -141,9 +142,7 @@ export interface StatusPayload {
   /**
    * The server-authoritative preview endpoint is installed (#69 PR B):
    * drafts can be dry-run through the REAL save pipeline with zero
-   * writes, with or without the v2 flag. Saving is live (PR C) and
-   * flag-gated: /compose-save refuses with 'v2-flag-off' when the
-   * flag is off.
+   * writes. Legacy switches have no effect on previews or saves.
    */
   previewSaveAvailable: true;
 }
@@ -151,11 +150,11 @@ export interface StatusPayload {
 export async function handleGetStatus(deps: HandlerDeps, payload: unknown): Promise<StatusPayload> {
   const config = extractConfig(payload);
   const modeResult = detectConfigMode(config);
-  const flagSource = detectV2FlagSource(config, deps.env ?? process.env);
+  const flagSource = detectV2FlagSource(deps.env ?? process.env);
   return {
     version: deps.version,
     v2Flag: {
-      enabled: flagSource !== 'opted-out',
+      enabled: true,
       source: flagSource,
     },
     configMode: modeResult.mode,
@@ -194,9 +193,8 @@ function extractConfig(payload: unknown): ConfigInputShape {
 
 // Keep the status response compatible with older clients.
 function detectV2FlagSource(
-  config: ConfigInputShape | undefined,
   env: NodeJS.ProcessEnv,
-): 'env' | 'default' | 'opted-out' {
+): 'env' | 'default' {
   if (env.SENSOR_MAP_V2 === '1' || env.SENSOR_MAP_V2 === 'true') {
     return 'env';
   }
@@ -231,7 +229,6 @@ export type ComposeSaveError =
   | { code: 'ambiguous-platform-block'; message: string }
   | { code: 'safe-mode'; message: string }
   | { code: 'sensor-map-shape'; message: string }
-  | { code: 'v2-flag-off'; message: string }
   | { code: 'persistence-indeterminate'; message: string; stage: 'updatePluginConfig' | 'savePluginConfig' }
   | { code: 'invalid-proposal'; message: string }
   | { code: 'invalid-rows'; message: string; rows: RowValidationError[] }
@@ -1096,9 +1093,7 @@ export async function handleCommitSave(
  * on-disk state (stale refuses in the pipeline), a digest session
  * must present its configuration copy and any drift refuses, and the
  * two-phase validation token binds commit to exactly the validated
- * state. What deliberately does NOT apply: the v2 opt-out gate
- * (nothing v2-shaped is written — correcting credentials under the
- * opt-out is precisely the recovery this path exists for), the
+ * state. Settings-only changes skip the
  * station-inventory requirement, conversion, and the snapshot/journal
  * record (no sensor-map bytes change).
  */
@@ -2010,7 +2005,7 @@ export async function handleGetEditorState(
     // refuses as stale like any other base drift.
     return {
       configMode: 'legacy',
-      v2FlagEnabled: detectV2FlagSource({} as ConfigInputShape, deps.env ?? process.env) !== 'opted-out',
+      v2FlagEnabled: true,
       freshInstall: true,
       settings: settingsDtoFor({}),
       editorAvailable: true,
@@ -2050,7 +2045,6 @@ export async function handleGetEditorState(
   // the builds below.
   const blockCatalogBaseline = modeResult.catalogBaseline ?? 1;
   const blockCatalogAdopted = modeResult.catalogAdopted ?? 1;
-  const v2FlagEnabled = detectV2FlagSource(block as ConfigInputShape, deps.env ?? process.env) !== 'opted-out';
   // detectConfigMode already includes safeModeBanner in warnings —
   // no separate push, or safe mode would show the banner twice.
   for (const w of modeResult.warnings) {
@@ -2059,7 +2053,7 @@ export async function handleGetEditorState(
   if (modeResult.mode === 'safe-mode') {
     return {
       configMode: 'safe-mode',
-      v2FlagEnabled,
+      v2FlagEnabled: true,
       settings: settingsDtoFor(block),
       editorAvailable: false,
       baseDigest: blockDigest(block),
@@ -2087,7 +2081,7 @@ export async function handleGetEditorState(
   if (shapeError !== undefined) {
     return {
       configMode: modeResult.mode,
-      v2FlagEnabled,
+      v2FlagEnabled: true,
       settings: settingsDtoFor(block),
       editorAvailable: false,
       baseDigest: blockDigest(block),
@@ -2238,7 +2232,7 @@ export async function handleGetEditorState(
 
   return {
     configMode: modeResult.mode,
-    v2FlagEnabled,
+    v2FlagEnabled: true,
     // Live settings for the Connection section (beta.17, GA #56).
     // Constructed explicitly, never spread from the block: credential
     // values must not reach this DTO — only presence booleans.
@@ -2246,7 +2240,7 @@ export async function handleGetEditorState(
     // PR C: save path live, gated on the v2 opt-in (review #45 P1-1).
     // Multi-block configs stay read-only until a multi-Home editor
     // exists (review #47 P1-2) — the save pipeline refuses them too.
-    editorAvailable: v2FlagEnabled && blocks.length === 1,
+    editorAvailable: blocks.length === 1,
     baseDigest: blockDigest(block),
     blockIndex: 0,
     version: deps.version,
