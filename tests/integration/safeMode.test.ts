@@ -262,8 +262,9 @@ describe('platform safe-mode (finding #1 / §17.2)', () => {
     });
     addCached(platform, 'AA:BB:CC:DD:EE:01-tempf', 'Temperature');
 
-    // Mock fetch to return a plausible AWN response for tempf.
+    // A broken sibling must not starve a healthy binding.
     const awnPayload = [
+      null, {}, { macAddress: 'broken', lastData: [] },
       {
         macAddress: 'AA:BB:CC:DD:EE:01',
         info: { name: 'Home' },

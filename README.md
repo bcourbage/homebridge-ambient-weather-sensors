@@ -224,6 +224,12 @@ The plugin can read sensor values one of two ways. Pick whichever fits your setu
 
 Realtime is currently opt-in. The default will switch to realtime in a future release once it has been broadly validated.
 
+Discovery, polling and safe mode share a 30-second request timeout. When
+Ambient Weather rate limits requests (HTTP 429), the plugin retries up to
+three times with increasing delays and random jitter. It honors Retry-After,
+defers waits over a minute to a later cycle and skips overlapping polls.
+Failed requests leave cached accessories in place.
+
 ## Supported Sensor Types
 
 ### Natively-supported by Apple Home
