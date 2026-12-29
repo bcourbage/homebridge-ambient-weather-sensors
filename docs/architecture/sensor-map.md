@@ -546,7 +546,11 @@ preservation, including byte-stable reloads and subsequent saves.
 Discovery, REST and realtime share a deadline per station and data point.
 Safe mode updates only existing bindings. A cached value never renews the
 deadline. The plugin uses dateutc (milliseconds), then date (ISO), then
-receipt time when both are absent. At ten minutes the existing measurement
+arrival order when both are absent. Station time orders observations only.
+Each advancing valid sample renews a local ten-minute timer. Untimed samples
+renew the timer without replacing the last station timestamp. On restart,
+the first sample establishes a new baseline even during an outage.
+At ten minutes the existing measurement
 characteristics return HAP communication failures. State sensors also notify
 subscribers through the existing StatusFault characteristic. A valid update clears the
 error through normal characteristic writes. This does not change the service

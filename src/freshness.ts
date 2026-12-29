@@ -1,17 +1,17 @@
 import type { Characteristic, PlatformAccessory } from 'homebridge';
 import { VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID } from './extendedSensors/customCharacteristics.js';
 
-export const MAX_AGE = 10 * 60_000;
+const MAX_AGE = 10 * 60_000;
 
-export function observationTime(data: Record<string, unknown>): number | undefined {
+// Missing timestamps use arrival order. Malformed timestamps must not renew a deadline.
+export function observationTime(data: Record<string, unknown>): number | undefined | null {
   const raw = data.dateutc ?? data.date;
   if (raw === undefined) {
     return undefined;
   }
   const ms = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))
     ? Number(raw) : typeof raw === 'string' ? Date.parse(raw) : NaN;
-  // Do not allow clock skew to extend the deadline beyond ten minutes.
-  return Number.isFinite(ms) && ms <= Date.now() + 60_000 ? ms : 0;
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000 ? ms : null;
 }
 
 interface Reading {
@@ -50,23 +50,12 @@ export class Freshness {
     this.remove(id);
     const reading = { accessory, stale: false };
     this.readings.set(id, reading);
-    this.schedule(reading, MAX_AGE);
+    this.schedule(reading);
   }
 
-  rejectExpired(id: string, at: number | undefined): boolean {
-    if (at === undefined || at + MAX_AGE > Date.now()) {
-      return false;
-    }
-    const reading = this.readings.get(id);
-    if (reading && reading.observed === undefined) {
-      this.expire(reading);
-    }
-    return true;
-  }
-
-  private schedule(reading: Reading, delay: number): void {
+  private schedule(reading: Reading): void {
     clearTimeout(reading.timer);
-    reading.timer = setTimeout(() => this.expire(reading), delay);
+    reading.timer = setTimeout(() => this.expire(reading), MAX_AGE);
     reading.timer?.unref?.();
   }
 
@@ -95,25 +84,26 @@ export class Freshness {
     }
   }
 
-  publish(id: string, at: number | undefined, valid: boolean, update: () => void): void {
+  publish(id: string, at: number | undefined | null, valid: boolean, update: () => void): void {
     const reading = this.readings.get(id);
-    if (!reading || this.stopped) {
+    if (!reading || this.stopped || at === null) {
       return;
     }
     if (at !== undefined && reading.observed !== undefined && at <= reading.observed) {
       return;
     }
-    if (this.rejectExpired(id, at) || (!valid && reading.stale)) {
+    if (!valid && reading.stale) {
       return;
     }
-    const now = Date.now();
-    at ??= now;
-    const remaining = MAX_AGE - Math.max(0, now - at);
     update();
     if (valid) {
-      reading.observed = at;
+      // Station time orders samples only. The local timer measures elapsed
+      // silence independently of both clocks and survives wall-clock jumps.
+      if (at !== undefined) {
+        reading.observed = at;
+      }
       reading.stale = false;
-      this.schedule(reading, remaining);
+      this.schedule(reading);
     }
   }
 

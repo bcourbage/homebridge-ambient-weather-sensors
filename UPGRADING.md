@@ -16,7 +16,8 @@ Back up Homebridge before saving a conversion. Follow the
 
 The plugin now spaces out rate-limited requests. A sensor with no valid
 observation for ten minutes may show No Response until fresh data arrives.
-Check the sensor and station before changing the configuration.
+After a restart, an offline station’s first
+reading may appear current for up to ten minutes.
 
 ## v2.0.0 → v2.0.1
 

@@ -1,5 +1,6 @@
 import { VALUE_CHARACTERISTIC_UUID, INTENSITY_CHARACTERISTIC_UUID } from './extendedSensors/customCharacteristics.js';
-export const MAX_AGE = 10 * 60_000;
+const MAX_AGE = 10 * 60_000;
+// Missing timestamps use arrival order. Malformed timestamps must not renew a deadline.
 export function observationTime(data) {
     const raw = data.dateutc ?? data.date;
     if (raw === undefined) {
@@ -7,8 +8,7 @@ export function observationTime(data) {
     }
     const ms = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw))
         ? Number(raw) : typeof raw === 'string' ? Date.parse(raw) : NaN;
-    // Do not allow clock skew to extend the deadline beyond ten minutes.
-    return Number.isFinite(ms) && ms <= Date.now() + 60_000 ? ms : 0;
+    return Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000 ? ms : null;
 }
 /** A cached value is not evidence of a new observation. */
 export class Freshness {
@@ -38,21 +38,11 @@ export class Freshness {
         this.remove(id);
         const reading = { accessory, stale: false };
         this.readings.set(id, reading);
-        this.schedule(reading, MAX_AGE);
+        this.schedule(reading);
     }
-    rejectExpired(id, at) {
-        if (at === undefined || at + MAX_AGE > Date.now()) {
-            return false;
-        }
-        const reading = this.readings.get(id);
-        if (reading && reading.observed === undefined) {
-            this.expire(reading);
-        }
-        return true;
-    }
-    schedule(reading, delay) {
+    schedule(reading) {
         clearTimeout(reading.timer);
-        reading.timer = setTimeout(() => this.expire(reading), delay);
+        reading.timer = setTimeout(() => this.expire(reading), MAX_AGE);
         reading.timer?.unref?.();
     }
     expire(reading) {
@@ -81,23 +71,24 @@ export class Freshness {
     }
     publish(id, at, valid, update) {
         const reading = this.readings.get(id);
-        if (!reading || this.stopped) {
+        if (!reading || this.stopped || at === null) {
             return;
         }
         if (at !== undefined && reading.observed !== undefined && at <= reading.observed) {
             return;
         }
-        if (this.rejectExpired(id, at) || (!valid && reading.stale)) {
+        if (!valid && reading.stale) {
             return;
         }
-        const now = Date.now();
-        at ??= now;
-        const remaining = MAX_AGE - Math.max(0, now - at);
         update();
         if (valid) {
-            reading.observed = at;
+            // Station time orders samples only. The local timer measures elapsed
+            // silence independently of both clocks and survives wall-clock jumps.
+            if (at !== undefined) {
+                reading.observed = at;
+            }
             reading.stale = false;
-            this.schedule(reading, remaining);
+            this.schedule(reading);
         }
     }
     remove(id) {

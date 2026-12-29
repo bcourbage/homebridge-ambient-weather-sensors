@@ -111,11 +111,15 @@ The saved block also carries a synchronized 1.7.x mirror of the
 legacy fields, kept up to date on every save.
 
 <a id="rollback"></a>
-**Rollback before conversion** — Back up Homebridge, install 1.7.3 and restart.
+**Rollback before conversion**
+
+Back up Homebridge, install 1.7.3 and restart.
 Your original legacy settings are still in place. Check rooms and automations
 for accessories whose services changed.
 
-**Rollback after conversion** — Version 1.7.3 cannot operate a sensor map.
+**Rollback after conversion**
+
+Version 1.7.3 cannot operate a sensor map.
 Choose the recovery path that matches your backup and mirror status.
 
 - **Emergency freeze (no config edit):** install the current
@@ -242,11 +246,13 @@ keep working. Check the station connection, probe battery and
 Homebridge log. A fresh reading restores that sensor automatically. No
 re-pairing is needed.
 
-The plugin uses the station observation time when supplied. Repeated or
-older timestamps do not refresh readings. Without a timestamp, receipt time
-is used, so a replay without a timestamp cannot be distinguished from a new
-reading. Cached accessories awaiting their first reading get ten minutes
-from startup. An already expired observation is rejected immediately.
+The ten minutes start when the plugin receives a valid reading. A newer
+station timestamp restarts the timer, even if the station and Homebridge
+clocks disagree. Repeated or older timestamps do not count. When timestamps
+are absent, the plugin uses arrival time and cannot detect replays.
+
+After a restart, the first valid reading sets a new baseline. If a station
+is offline, its last reading may appear current for up to ten minutes.
 
 ## Supported Sensor Types
 

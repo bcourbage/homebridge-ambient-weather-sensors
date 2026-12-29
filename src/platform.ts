@@ -1,4 +1,4 @@
-import { Freshness, MAX_AGE, observationTime } from './freshness.js';
+import { Freshness, observationTime } from './freshness.js';
 import { StationClient } from './stationClient.js';
 import * as path from 'path';
 import { promises as fs } from 'node:fs';
@@ -594,7 +594,7 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
         }
 
         const observed = raw && observationTime(raw.lastData);
-        if (observed !== undefined && observed + MAX_AGE <= Date.now()) {
+        if (observed === null) {
           value = undefined;
         }
 
@@ -785,9 +785,6 @@ export class AmbientWeatherSensorsPlatform implements DynamicPlatformPlugin {
         this.freshness.watch(routingUid, accessory);
         const station = rawByMac.get(entry.row.stationMac);
         const observed = station && observationTime(station.lastData);
-        if (this.freshness.rejectExpired(routingUid, observed)) {
-          continue;
-        }
         const device = deviceByRoutingUid.get(routingUid);
         if (!device || typeof device.value !== 'number') {
           continue;

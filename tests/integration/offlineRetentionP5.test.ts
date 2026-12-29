@@ -554,16 +554,27 @@ describe('HomeKit observation freshness', () => {
     .getCharacteristic(hap.Characteristic.CurrentTemperature);
   const unavailable = hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE;
 
-  it('rejects expired discovery data and recovers on a newer realtime observation', async () => {
-    const now = Date.now();
-    const live = await boot(rig(), [station({ tempf: 68, dateutc: now - 610000 })]);
+  it.each([90000, -3600000])('uses elapsed silence with station clock offset %i ms', async offset => {
+    const stamp = Date.now() + offset;
+    const live = await boot(rig(), [station({ tempf: 68, dateutc: stamp })]);
     const temp = reading(live.api.registered.find(a => uid(a).endsWith('-tempf'))!);
-    await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
-    live.push(MAC, { tempf: 77, dateutc: now });
-    await expect(temp.handleGetRequest()).resolves.toBe(25);
-    await live.poll([station({ tempf: 32, dateutc: now - 1000 })]);
-    await expect(temp.handleGetRequest()).resolves.toBe(25);
-    expect(live.api.unregistered).toHaveLength(0);
+    await expect(temp.handleGetRequest()).resolves.toBe(20);
+    vi.useFakeTimers();
+    try {
+      await live.poll([station({ tempf: 77, dateutc: stamp + 1000 })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      vi.advanceTimersByTime(540000);
+      live.push(MAC, { tempf: 32, dateutc: stamp + 1000 });
+      await live.poll([station({ tempf: 32, dateutc: stamp })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      vi.advanceTimersByTime(60000);
+      await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      live.push(MAC, { tempf: 50, dateutc: stamp + 2000 });
+      await expect(temp.handleGetRequest()).resolves.toBe(10);
+      expect(live.api.unregistered).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('expires only silent sensors, ignores replay and invalid data, and cancels timers at shutdown', async () => {
@@ -613,14 +624,21 @@ it('faults and recovers an existing safe-mode binding without changing its servi
     await (platform as unknown as { safeModePollAndDistribute(): Promise<void> }).safeModePollAndDistribute();
   };
   try {
-    await poll({ tempf: 32, dateutc: Date.now() - 610000 });
+    vi.useFakeTimers();
+    const stamp = Date.now() - 610000;
+    await poll({ tempf: 32, dateutc: stamp });
+    await expect(temp.handleGetRequest()).resolves.toBe(0);
+    vi.advanceTimersByTime(540000);
+    await poll({ tempf: 68, dateutc: stamp });
+    vi.advanceTimersByTime(60000);
     await expect(temp.handleGetRequest()).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
-    await poll({ tempf: 77 });
+    await poll({ tempf: 77, dateutc: stamp + 1000 });
     await expect(temp.handleGetRequest()).resolves.toBe(25);
     expect(cached.services.map(s => s.UUID)).toEqual(services);
     expect(api.unregistered).toEqual([]);
   } finally {
     api.emit('shutdown');
+    vi.useRealTimers();
   }
 });
 
