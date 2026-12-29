@@ -1759,7 +1759,6 @@ export async function handleGetEditorState(deps, payload) {
         // Constructed explicitly, never spread from the block: credential
         // values must not reach this DTO — only presence booleans.
         settings: settingsDtoFor(block),
-        // PR C: save path live, gated on the v2 opt-in (review #45 P1-1).
         // Multi-block configs stay read-only until a multi-Home editor
         // exists (review #47 P1-2) — the save pipeline refuses them too.
         editorAvailable: blocks.length === 1,

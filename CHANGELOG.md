@@ -9,6 +9,12 @@ entries short and user-facing.
 [kac]: https://keepachangelog.com/en/1.1.0/
 [semver]: https://semver.org/
 
+## [2.1.0] - 2026-12-29
+
+- Kept legacy configuration support and retired the separate runtime and its switches. No conversion is required.
+- Limited retries when Ambient Weather rate limits requests. Polls no longer overlap during a cooldown.
+- Reported unavailable sensor readings to HomeKit after ten minutes without fresh data. Readings recover individually.
+
 ## [2.0.1] - 2026-12-28
 
 - Added support for Node.js 26.

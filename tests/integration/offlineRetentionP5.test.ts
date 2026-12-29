@@ -548,3 +548,199 @@ describe('P5 cached accessories across offline and partial telemetry', () => {
     expect(existsSync(path.join(persistDir, 'legacy-config-snapshot.json'))).toBe(false);
   });
 });
+
+describe('HomeKit observation freshness', () => {
+  const reading = (a: Accessory) => (a.getService(hap.Service.TemperatureSensor) as hap.Service)
+    .getCharacteristic(hap.Characteristic.CurrentTemperature);
+  const unavailable = hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE;
+
+  it.each([90000, -3600000])('uses elapsed silence with station clock offset %i ms', async offset => {
+    const stamp = Date.now() + offset;
+    const live = await boot(rig(), [station({ tempf: 68, dateutc: stamp })]);
+    const temp = reading(live.api.registered.find(a => uid(a).endsWith('-tempf'))!);
+    await expect(temp.handleGetRequest()).resolves.toBe(20);
+    vi.useFakeTimers();
+    try {
+      await live.poll([station({ tempf: 77, dateutc: stamp + 1000 })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      vi.advanceTimersByTime(540000);
+      live.push(MAC, { tempf: 32, dateutc: stamp + 1000 });
+      await live.poll([station({ tempf: 32, dateutc: stamp })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      vi.advanceTimersByTime(60000);
+      await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      live.push(MAC, { tempf: 50, dateutc: stamp + 2000 });
+      await expect(temp.handleGetRequest()).resolves.toBe(10);
+      expect(live.api.unregistered).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['one future sample', 86400000, 0],
+    ['one-hour backward step', 0, -3600000],
+  ] as const)('recovers sensor and battery ordering after %s', async (_label, jump, offset) => {
+    const now = Date.now();
+    const live = await boot(rig(), [station({ tempf: 68, battout: 0, dateutc: now - 1000 })]);
+    const a = live.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+    const low = lowBattery(a);
+    vi.useFakeTimers();
+    try {
+      live.push(MAC, { tempf: 77, battout: 0, dateutc: now + jump });
+      const corrected = now + offset;
+      for (let i = 1; i <= 4; i++) {
+        vi.advanceTimersByTime(120000);
+        await live.poll([station({ tempf: 32, battout: 1, dateutc: corrected + i * 120000 })]);
+      }
+      await expect(reading(a).handleGetRequest()).resolves.toBe(25);
+      expect(lowBattery(a)).toBe(low);
+      vi.advanceTimersByTime(120000);
+      await expect(reading(a).handleGetRequest()).rejects.toBe(unavailable);
+      live.push(MAC, { tempf: 50, battout: 1, dateutc: corrected + 600000 });
+      await expect(reading(a).handleGetRequest()).resolves.toBe(10);
+      expect(lowBattery(a)).not.toBe(low);
+      await live.poll([station({ tempf: 32, battout: 0, dateutc: corrected + 480000 })]);
+      await expect(reading(a).handleGetRequest()).resolves.toBe(10);
+      expect(lowBattery(a)).not.toBe(low);
+      await live.poll([station({ tempf: 68, battout: 0, dateutc: corrected + 720000 })]);
+      await expect(reading(a).handleGetRequest()).resolves.toBe(20);
+      expect(lowBattery(a)).toBe(low);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps repeated and descending timestamps unavailable after expiry', async () => {
+    const now = Date.now();
+    const live = await boot(rig(), [station({ tempf: 68, dateutc: now })]);
+    const temp = reading(live.api.registered.find(a => uid(a).endsWith('-tempf'))!);
+    vi.useFakeTimers();
+    try {
+      live.push(MAC, { tempf: 77, dateutc: now + 10000 });
+      vi.advanceTimersByTime(600000);
+      for (const delta of [10000, 10000, 0, 0, -1000, -1000]) {
+        live.push(MAC, { tempf: 32, dateutc: now + delta });
+        await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      }
+      live.push(MAC, { tempf: 50, dateutc: now + 1000 });
+      await expect(temp.handleGetRequest()).resolves.toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires only silent sensors, ignores replay and invalid data, and cancels timers at shutdown', async () => {
+    const live = await boot(rig(), [station({ tempf: 68 }), station({ tempf: 32 }, OTHER)]);
+    const temp = reading(live.api.registered.find(a => uid(a).toUpperCase() === MAC.toUpperCase() + '-TEMPF')!);
+    const other = reading(live.api.registered.find(a => uid(a).startsWith(OTHER))!);
+    vi.useFakeTimers();
+    try {
+      const at = Date.now() + 1;
+      vi.setSystemTime(at);
+      live.push(MAC, { tempf: 68, dateutc: at });
+      live.push(OTHER, { tempf: 32 });
+      vi.advanceTimersByTime(540000);
+      live.push(OTHER, { tempf: 50 });
+      live.push(MAC, { tempf: 77, dateutc: at });
+      live.push(MAC, { tempf: null, humidity: 80 });
+      await expect(temp.handleGetRequest()).resolves.toBe(20);
+      vi.advanceTimersByTime(60000);
+      await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      await expect(other.handleGetRequest()).resolves.toBe(10);
+      await live.poll([station({ tempf: 77, date: new Date().toISOString() })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      live.api.emit('shutdown');
+      vi.advanceTimersByTime(610000);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it('faults and recovers an existing safe-mode binding without changing its services', async () => {
+  const r = rig();
+  const first = await boot(r, [station({ tempf: 68 })]);
+  const cached = first.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+  await stop(first);
+  const api = new HapMockAPI();
+  api.user.storagePath = () => r.root;
+  const platform = new AmbientWeatherSensorsPlatform(new MockLogger() as never,
+    { ...r.config, configVersion: 999 } as never, api as never);
+  const services = cached.services.map(s => s.UUID);
+  platform.configureAccessory(cached as never);
+  api.emit('didFinishLaunching');
+  const temp = (cached.getService(hap.Service.TemperatureSensor) as hap.Service).getCharacteristic(hap.Characteristic.CurrentTemperature);
+  const poll = async (data: Json) => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([station(data)]));
+    await (platform as unknown as { safeModePollAndDistribute(): Promise<void> }).safeModePollAndDistribute();
+  };
+  try {
+    vi.useFakeTimers();
+    const stamp = Date.now() - 610000;
+    await poll({ tempf: 32, dateutc: stamp });
+    await expect(temp.handleGetRequest()).resolves.toBe(0);
+    vi.advanceTimersByTime(540000);
+    await poll({ tempf: 68, dateutc: stamp });
+    vi.advanceTimersByTime(60000);
+    await expect(temp.handleGetRequest()).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    await poll({ tempf: 77, dateutc: stamp + 1000 });
+    await expect(temp.handleGetRequest()).resolves.toBe(25);
+    expect(cached.services.map(s => s.UUID)).toEqual(services);
+    expect(api.unregistered).toEqual([]);
+  } finally {
+    api.emit('shutdown');
+    vi.useRealTimers();
+  }
+});
+
+it('faults a silent leak sensor until a valid new observation arrives', async () => {
+  const live = await boot(rig({ sensorMap: [{ dataPoint: 'leak1', enabled: true }] }), [station({ leak1: 0 })]);
+  const service = live.api.registered[0].getService(hap.Service.LeakSensor) as hap.Service;
+  const leak = service.getCharacteristic(hap.Characteristic.LeakDetected);
+  const fault = service.getCharacteristic(hap.Characteristic.StatusFault);
+  vi.useFakeTimers();
+  try {
+    live.push(MAC, { leak1: 0 });
+    await expect(leak.handleGetRequest()).resolves.toBe(0);
+    vi.advanceTimersByTime(600000);
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+    await expect(leak.handleGetRequest()).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    live.push(MAC, { leak1: 2 });
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+    live.push(MAC, { leak1: 1 });
+    expect(fault.value).toBe(hap.Characteristic.StatusFault.NO_FAULT);
+    await expect(leak.handleGetRequest()).resolves.toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not clear a new offline fault with an older healthy leak observation', async () => {
+  const stamp = Date.now();
+  const live = await boot(rig({ sensorMap: [{ dataPoint: 'leak1', enabled: true }] }),
+    [station({ leak1: 0, dateutc: stamp })]);
+  const service = live.api.registered[0].getService(hap.Service.LeakSensor) as hap.Service;
+  const fault = service.getCharacteristic(hap.Characteristic.StatusFault);
+  live.push(MAC, { leak1: 2, dateutc: stamp + 2000 });
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+  await live.poll([station({ leak1: 0, date: new Date(stamp + 1000).toISOString() })]);
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.GENERAL_FAULT);
+  live.push(MAC, { leak1: 0, dateutc: stamp + 3000 });
+  expect(fault.value).toBe(hap.Characteristic.StatusFault.NO_FAULT);
+});
+
+it('does not roll back battery status or temperature from a replay after untimed data', async () => {
+  const stamp = Date.now() - 3600000;
+  const live = await boot(rig(), [station({ tempf: 68, battout: 0, dateutc: stamp })]);
+  const a = live.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+  const low = lowBattery(a);
+  live.push(MAC, { tempf: 77 });
+  await live.poll([station({ tempf: 32, battout: 1, dateutc: stamp })]);
+  expect(temperature(a)).toBe(25);
+  expect(lowBattery(a)).toBe(low);
+  live.push(MAC, { tempf: 50, battout: 1, dateutc: stamp + 1000 });
+  expect(temperature(a)).toBe(10);
+  expect(lowBattery(a)).not.toBe(low);
+});

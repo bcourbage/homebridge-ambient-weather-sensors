@@ -6,6 +6,19 @@ changes in each release, see the [changelog](./CHANGELOG.md).
 
 ---
 
+## Upgrading to v2.1.0
+
+Update the plugin and restart Homebridge. Keep your existing configuration,
+including unconverted 1.x settings. You can remove `_sensorMapV2` and
+`SENSOR_MAP_V2`. They no longer select a separate runtime or disable saves.
+Back up Homebridge before saving a conversion. Follow the
+[rollback instructions](./README.md#rollback) to return to 1.7.3.
+
+The plugin now spaces out rate-limited requests. A sensor with no valid
+observation for ten minutes may show No Response until fresh data arrives.
+After a restart, an offline station’s first
+reading may appear current for up to ten minutes.
+
 ## v2.0.0 → v2.0.1
 
 Update Ambient Weather from **Plugins** in the Homebridge UI and restart

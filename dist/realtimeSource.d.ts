@@ -26,8 +26,7 @@ export interface RealtimeUpdate {
      * and booleans decode normally; a present-invalid value on a boolean
      * STATE row faults there rather than being dropped at the transport;
      * a present-invalid value on a numeric row is dropped by the coercer
-     * (legacy contract). The legacy flag-off distribute path guards
-     * `typeof number`, so non-numbers never reach a legacy wrapper.
+     * before it reaches a numeric wrapper.
      */
     value: unknown;
     /**

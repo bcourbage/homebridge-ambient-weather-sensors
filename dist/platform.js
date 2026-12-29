@@ -1,3 +1,4 @@
+import { Freshness, observationTime } from './freshness.js';
 import { StationClient } from './stationClient.js';
 import * as path from 'path';
 import { promises as fs } from 'node:fs';
@@ -132,6 +133,7 @@ export class AmbientWeatherSensorsPlatform {
         // mode and every unstamped v2 config; safe mode never reads them.
         this.catalogBaseline = 1;
         this.catalogAdopted = 1;
+        this.freshness = new Freshness(this.Characteristic, message => this.log.warn(message));
         this.client = new StationClient();
         this.sleep = (delay) => this.client.sleep(delay);
         this.log.debug('Finished initializing platform:', this.config.platform);
@@ -188,6 +190,7 @@ export class AmbientWeatherSensorsPlatform {
         // backoff doesn't fire after Homebridge has begun tearing down.
         this.api.on('shutdown', () => {
             log.debug('Executed shutdown callback');
+            this.freshness.stop();
             this.client.stop();
             this.realtimeSource?.stop();
             if (this.pollTimer) {
@@ -202,6 +205,10 @@ export class AmbientWeatherSensorsPlatform {
     configureAccessory(accessory) {
         this.log.info('Loading accessory from cache:', accessory.displayName);
         this.accessories.push(accessory);
+        const id = accessory.context?.device?.uniqueId;
+        if (typeof id === 'string') {
+            this.freshness.watch(normalizeUniqueId(id), accessory);
+        }
     }
     async discoverDevices() {
         return this.discoverDevicesV2();
@@ -434,6 +441,10 @@ export class AmbientWeatherSensorsPlatform {
                 if (value === undefined && row.dataPoint === 'lastRain' && typeof rawReading === 'string') {
                     value = 0;
                 }
+                const observed = raw && observationTime(raw.lastData);
+                if (observed === null) {
+                    value = undefined;
+                }
                 // uniqueId keeps AWN's original MAC casing so the generated UUID
                 // matches what v1.7 registered — cached accessories are reused,
                 // not orphaned. The routing lookup key uses the row's uppercased
@@ -457,7 +468,7 @@ export class AmbientWeatherSensorsPlatform {
                     // is every runtime battery read, including this first one,
                     // so the initial context/HAP seed can never drift from what
                     // later ticks resolve.
-                    batteryLow: raw ? readBatteryLow(raw.lastData, resolveBatteryField(effectiveMap, row.stationMac, row.dataPoint) ?? undefined, this.decoderAdopted()) : undefined,
+                    batteryLow: raw && observed !== null ? readBatteryLow(raw.lastData, resolveBatteryField(effectiveMap, row.stationMac, row.dataPoint) ?? undefined, this.decoderAdopted()) : undefined,
                 };
                 reconciled.push({ row, device, routingUid: `${row.stationMac}-${row.dataPoint}` });
             }
@@ -499,6 +510,9 @@ export class AmbientWeatherSensorsPlatform {
                 this.log.info(`De-registering accessory [${orphan.displayName}]. Its mapping was removed, disabled, `
                     + 'or excluded by the station filter.');
                 this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [orphan]);
+                if (typeof orphan.context?.device?.uniqueId === 'string') {
+                    this.freshness.remove(normalizeUniqueId(orphan.context.device.uniqueId));
+                }
                 const idx = this.accessories.indexOf(orphan);
                 if (idx >= 0) {
                     this.accessories.splice(idx, 1);
@@ -588,12 +602,21 @@ export class AmbientWeatherSensorsPlatform {
             // setBatteryLow here — matching the v1.6.0 discovery seed.
             for (const entry of this.v2Routing.values()) {
                 const routingUid = `${entry.row.stationMac}-${entry.row.dataPoint}`;
+                const accessory = accessoryByRoutingUid.get(routingUid);
+                this.freshness.watch(routingUid, accessory);
+                const station = rawByMac.get(entry.row.stationMac);
+                const observed = station && observationTime(station.lastData);
                 const device = deviceByRoutingUid.get(routingUid);
+                if (device?.batteryLow !== undefined) {
+                    this.freshness.acceptBattery(routingUid, observed);
+                }
                 if (!device || typeof device.value !== 'number') {
                     continue;
                 }
                 try {
-                    entry.wrapper.setValue(device.value);
+                    const value = device.value;
+                    const valid = entry.row.kind !== 'unrecognized' && (entry.row.measurement !== 'boolean' || value === 0 || value === 1);
+                    this.freshness.publish(routingUid, observed, valid, () => entry.wrapper.setValue(value));
                 }
                 catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
@@ -976,7 +999,7 @@ export class AmbientWeatherSensorsPlatform {
         if (!routing) {
             return;
         }
-        distributeViaRouting(this, routing, stations);
+        distributeViaRouting(this, routing, stations, this.freshness);
         const lastDataByMac = new Map();
         for (const s of stations) {
             lastDataByMac.set(s.macAddress.toUpperCase(), s.lastData);
@@ -995,7 +1018,8 @@ export class AmbientWeatherSensorsPlatform {
                 continue;
             }
             const low = readBatteryLow(lastData, field, this.decoderAdopted());
-            if (low !== undefined) {
+            const uid = `${row.stationMac}-${row.dataPoint}`;
+            if (low !== undefined && this.freshness.acceptBattery(uid, observationTime(lastData))) {
                 entry.wrapper.setBatteryLow(low);
             }
         }
@@ -1079,10 +1103,7 @@ export class AmbientWeatherSensorsPlatform {
         // Bind to existing services + characteristics on each cached
         // accessory. `bindSafeMode` NEVER calls addService or removeService
         // — accessories whose expected primary service is absent get
-        // skipped, keeping their cached HAP values intact. That's the
-        // key difference from `createSensorWrapper`, which the v1.6.0
-        // ctor code path uses and which would mutate the HAP graph via
-        // wrapper constructors that assume they can attach services.
+        // skipped, keeping their cached HAP values intact.
         for (const accessory of this.accessories) {
             const uniqueId = accessory.context?.device?.uniqueId;
             if (typeof uniqueId !== 'string' || uniqueId.length === 0) {
@@ -1092,7 +1113,8 @@ export class AmbientWeatherSensorsPlatform {
             if (!binding) {
                 // Extended-sensor types, unrecognized cached types, or
                 // native types whose expected primary service is missing:
-                // stay quiet, cached HAP values remain.
+                // Preserve unbound services without changing their HAP status.
+                this.freshness.remove(normalizeUniqueId(uniqueId));
                 continue;
             }
             // Key by normalized uniqueId (MAC prefix uppercased). Cached
@@ -1179,7 +1201,7 @@ export class AmbientWeatherSensorsPlatform {
                 const rawValue = lastData[dp];
                 if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
                     try {
-                        binding.setValue(rawValue);
+                        this.freshness.publish(uniqueId, observationTime(lastData), true, () => binding.setValue(rawValue));
                     }
                     catch (error) {
                         const message = error instanceof Error ? error.message : String(error);
@@ -1194,7 +1216,7 @@ export class AmbientWeatherSensorsPlatform {
                 const batteryField = batteryFieldForSensor(dp);
                 if (batteryField !== undefined) {
                     const battRaw = lastData[batteryField];
-                    if (typeof battRaw === 'number') {
+                    if (typeof battRaw === 'number' && this.freshness.acceptBattery(uniqueId, observationTime(lastData))) {
                         binding.setBatteryLow(battRaw === 0);
                     }
                 }

@@ -58,6 +58,7 @@ export declare class AmbientWeatherSensorsPlatform implements DynamicPlatformPlu
     private decoderAdopted;
     constructor(log: Logger, config: PlatformConfig, api: API);
     configureAccessory(accessory: PlatformAccessory): void;
+    private readonly freshness;
     private readonly client;
     sleep: (delay: number) => Promise<void>;
     discoverDevices(): Promise<void>;

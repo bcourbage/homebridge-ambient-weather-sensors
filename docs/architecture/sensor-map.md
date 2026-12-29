@@ -540,3 +540,31 @@ must not erase a station motion row's explicit false. Absorption additionally
 requires exact kind, measurement, and source-unit agreement with an authored
 global identity. Tests pin both retained settings and distinct-identity
 preservation, including byte-stable reloads and subsequent saves.
+
+## Observation freshness in 2.1
+
+Discovery, REST and realtime share a deadline per station and data point.
+Safe mode updates only existing bindings. A cached value never renews the
+deadline. The plugin uses dateutc (milliseconds), then date (ISO), then
+arrival order when both are absent. Station time orders observations only.
+Each advancing valid sample renews a local ten-minute timer. Untimed samples
+renew the timer without replacing the last station timestamp. On restart,
+the first sample establishes a new baseline even during an outage.
+Offline reports advance ordering without renewing the timer, so an older
+healthy sample cannot clear a newer fault. Battery fields have independent
+ordering and never extend sensor deadlines.
+
+A timestamp below the last accepted timestamp can indicate a clock correction.
+Track it per sensor without renewing the timer. After expiry, a second valid
+sample advancing from that lower timestamp establishes a new baseline. The
+first sample may arrive before expiry. Battery ordering resets with the
+sensor so the same packet can update both. An unchanged timestamp cannot
+restore service. An advancing replay cannot be distinguished from a corrected
+station clock using the station timestamp alone.
+
+At ten minutes the existing measurement
+characteristics return HAP communication failures. State sensors also notify
+subscribers through the existing StatusFault characteristic. A valid update clears the
+error through normal characteristic writes. This does not change the service
+graph, remove an accessory or synthesize a threshold event. Shutdown cancels
+deadlines, pending REST requests and retry waits.

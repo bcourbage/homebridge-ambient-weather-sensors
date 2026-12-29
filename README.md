@@ -25,6 +25,13 @@
 </SPAN>
 
 
+## What's new in v2.1.0
+
+Existing 1.x settings still work without conversion. The plugin now uses
+one sensor map for all configurations, backs off when Ambient Weather
+limits requests and reports stale readings to HomeKit. Update the plugin
+and restart Homebridge. See [Data Source](#data-source) for recovery behavior.
+
 ## What's new in v2.0.1
 
 You can now run the plugin on Node.js 26 with a compatible Homebridge release.
@@ -32,7 +39,7 @@ The plugin declares HomeKit (HAP) support so Homebridge can identify how it
 publishes accessories. If you already use v2.0.0, update the plugin and restart
 Homebridge. Your sensor settings and existing pairings stay in place.
 
-See the [upgrade guide](https://github.com/bcourbage/homebridge-ambient-weather-sensors/blob/v2.0.1/UPGRADING.md) for earlier versions.
+See the [upgrade guide](https://github.com/bcourbage/homebridge-ambient-weather-sensors/blob/v2.1.0/UPGRADING.md) for earlier versions.
 
 ## What's new in v2.0.0
 
@@ -229,6 +236,26 @@ Ambient Weather rate limits requests (HTTP 429), the plugin retries up to
 three times with increasing delays and random jitter. It honors Retry-After,
 defers waits over a minute to a later cycle and skips overlapping polls.
 Failed requests leave cached accessories in place.
+
+### When a reading stops updating
+
+After ten minutes without a valid observation for a sensor, HomeKit reads
+return a communication error and Apple Home may show **No Response**.
+State sensors such as leak detectors also report a fault. Other sensors
+keep working. Check the station connection, probe battery and
+Homebridge log. A fresh reading restores that sensor automatically. No
+re-pairing is needed.
+
+The ten minutes start when the plugin receives a valid reading. A newer
+station timestamp restarts the timer, even if the station and Homebridge
+clocks disagree. Repeated timestamps never restart the timer. If the station
+clock moves backward, the sensor can recover once it expires and the plugin
+sees two valid readings with increasing timestamps on the corrected clock.
+Battery updates follow the corrected clock too. Without timestamps, the
+plugin uses arrival time and cannot detect replays.
+
+After a restart, the first valid reading sets a new baseline. If a station
+is offline, its last reading may appear current for up to ten minutes.
 
 ## Supported Sensor Types
 

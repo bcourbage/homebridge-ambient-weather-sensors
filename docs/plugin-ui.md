@@ -29,6 +29,10 @@ application key, the station filter, and the embed-name update
 interval. Edits here count as drafts, appear in previews, and save
 through the same guarded transaction as sensor-map edits.
 
+The ten-minute stale-reading limit and rate-limit retries apply automatically.
+The settings page shows discovery history. Check Apple Home for current
+sensor availability and Homebridge logs for rate-limit and stale-data warnings.
+
 Credentials are handled as secrets. A stored key renders as a fixed
 run of mask dots (never its value): leaving the mask untouched means
 the stored key is unchanged; focusing the pristine mask selects it,

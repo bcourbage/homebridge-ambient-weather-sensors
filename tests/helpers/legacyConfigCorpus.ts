@@ -44,7 +44,7 @@ export const OUTDOOR_STATION: RawStation = {
     baromrelin: 30.1, baromabsin: 29.9,
     battin: 1,
     // Some AWN metadata keys that determineSensorType ignores.
-    dateutc: 1720000000000, date: '2026-07-08T00:00:00Z',
+    dateutc: Date.now(), date: new Date().toISOString(),
   },
 };
 
