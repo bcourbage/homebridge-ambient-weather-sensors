@@ -102,9 +102,7 @@ thresholds, display units, exclude/include filters) still exist in
 config.json after a conversion - the rollback mirror maintains them
 for 1.7.x downgrades. The page never renders controls for them.
 
-The v2 pipeline is on by default. An installation that explicitly
-opts out (`_sensorMapV2: false` or `SENSOR_MAP_V2=0`) sees the table
-as a preview only, with saving disabled and a banner saying so.
+Since 2.1.0 the retired runtime switches no longer block saving.
 Hand-authoring `configVersion: 2` and a `sensorMap` array in
 `config.json` remains possible (the table renders it, and validation
 problems surface as banners), but the editor is the recommended path.

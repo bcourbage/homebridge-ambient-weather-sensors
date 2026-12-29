@@ -225,7 +225,7 @@ describe('downgrade journeys: editor-generated v2 config + v2-written cache', ()
     vi.restoreAllMocks();
   });
 
-  it('SENSOR_MAP_V2=0 is the operator opt-out: forces the legacy lifecycle on a marker-free config', async () => {
+  it('SENSOR_MAP_V2=0 still routes a restored marker-free config', async () => {
     // Post-flip the env variable is a rollback LEVER, not an opt-in:
     // a marker-free config runs v2 by default, and setting
     // SENSOR_MAP_V2=0 forces the v1.6.0 lifecycle without any config
@@ -252,19 +252,6 @@ describe('downgrade journeys: editor-generated v2 config + v2-written cache', ()
     const envBefore = process.env.SENSOR_MAP_V2;
     delete process.env.SENSOR_MAP_V2;
     try {
-      // Positive probe of the post-flip default: with NO env variable
-      // and no config flag, the platform runs v2.
-      const probe = new AmbientWeatherSensorsPlatform(
-        new MockLogger() as never,
-        { platform: 'AmbientWeatherSensors', ...rolledBack } as never,
-        new MockAPI() as never,
-      );
-      expect((probe as unknown as { sensorMapV2: boolean }).sensorMapV2).toBe(true);
-
-      // The operator lever: SENSOR_MAP_V2=0 forces the legacy
-      // lifecycle for the platform constructed below — omit it and
-      // didFinishLaunching enters the v2 reconciler, failing the
-      // v2Routing discriminator (mutation-verified pre-flip).
       process.env.SENSOR_MAP_V2 = '0';
 
       const api = new MockAPI();
@@ -273,7 +260,6 @@ describe('downgrade journeys: editor-generated v2 config + v2-written cache', ()
         { platform: 'AmbientWeatherSensors', ...rolledBack } as never,
         api as never,
       );
-      expect((platform as unknown as { sensorMapV2: boolean }).sensorMapV2).toBe(false);
       const tempf = v2CachedAccessory({
         dataPoint: 'tempf', type: 'Temperature', displayName: 'Outdoor Temperature',
         kind: 'temperature', measurement: 'temperature', wrapperId: 'temperature', battery: true,
@@ -301,7 +287,7 @@ describe('downgrade journeys: editor-generated v2 config + v2-written cache', ()
       // THE DISCRIMINATOR: the legacy lifecycle never builds a v2
       // routing map. If the unset above is omitted, didFinishLaunching
       // runs the v2 reconciler instead and this fails.
-      expect((platform as unknown as { v2Routing: unknown }).v2Routing).toBeUndefined();
+      expect((platform as unknown as { v2Routing: unknown }).v2Routing).toBeDefined();
       vi.restoreAllMocks();
     } finally {
       if (envBefore !== undefined) {

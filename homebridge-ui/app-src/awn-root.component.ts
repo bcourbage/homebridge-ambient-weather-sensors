@@ -1037,8 +1037,6 @@ interface PreviewIntent {
                 <ol>
                   <li>In the Homebridge UI, open the JSON config editor and find this plugin's block.</li>
                   <li>Delete three entries: <code>sensorMap</code>, <code>configVersion</code>, and <code>_legacyMirror</code>.</li>
-                  <li>Set <code>"_sensorMapV2": false</code> in the block (add the key if it is absent; replace its value if it is present).</li>
-                  <li>If the <code>SENSOR_MAP_V2</code> environment variable is set for Homebridge, remove it or set it to <code>0</code>: a value of <code>1</code> overrides the config entry.</li>
                   <li>Install plugin version 1.7.3 and restart Homebridge.</li>
                 </ol>
                 <p>Proceed only while this section says verified. You will need your backup to recover lost v2 settings; reinstalling v2 alone will not restore them. To restore the settings you had before v2, follow the separate instructions in the <a href="https://github.com/bcourbage/homebridge-ambient-weather-sensors#rollback" target="_blank" rel="noopener">README</a>.</p>

@@ -67,8 +67,7 @@ Timestamps and direction are non-triggering measurements.
 
 Polling and realtime reach the same row-aware boundary. Reconstructed realtime
 records have null prototypes, and battery readers require own properties.
-The flag-off legacy path drops an entire non-numeric sensor update before both
-value and battery callbacks.
+A valid battery field updates independently of a missing or invalid sensor reading.
 
 ## Custom-row battery attachment
 

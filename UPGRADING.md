@@ -58,8 +58,8 @@ An unconverted legacy configuration can still run on 1.7.3. Once converted,
 however, returning to 1.7.3 requires the
 [rollback procedure](https://github.com/bcourbage/homebridge-ambient-weather-sensors#rollback),
 also linked from the page's Rollback status. Follow it before resuming operation
-on 1.7.3, and do not simply turn off the v2 flag: the legacy path cannot read
-the converted sensor map and may remove accessories.
+on 1.7.3. As of 2.1.0, the old runtime switches are ignored. Existing
+legacy configurations continue to work without conversion.
 
 Returning to 1.7.3 can remove unsupported sensors from Apple Home and change
 the settings of those that remain. Motion sensors may trigger again or under

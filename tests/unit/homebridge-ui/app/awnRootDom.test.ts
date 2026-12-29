@@ -323,11 +323,9 @@ describe('AwnRootComponent (TestBed, jsdom)', () => {
     expect(text).toContain('You will need your backup to recover lost v2 settings; reinstalling v2 alone will not restore them');
     expect(text).not.toContain('keep the settings currently saved here');
     const steps = [...recipe.querySelectorAll('li')].map(li => li.textContent!);
-    expect(steps).toHaveLength(5);
+    expect(steps).toHaveLength(3);
     expect(steps[1]).toContain('sensorMap, configVersion, and _legacyMirror');
-    expect(steps[2]).toContain('"_sensorMapV2": false');
-    expect(steps[3]).toContain('SENSOR_MAP_V2');
-    expect(steps[4]).toContain('restart Homebridge');
+    expect(steps[2]).toContain('Install plugin version 1.7.3 and restart Homebridge');
   });
 
   it('warns against the marker-deletion rollback for any non-recognized mirror state', async () => {

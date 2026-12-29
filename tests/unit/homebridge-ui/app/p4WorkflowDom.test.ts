@@ -659,9 +659,8 @@ describe('P4 operation guards and authoritative save outcomes', () => {
     expect(r.requests.some(x => ['/preview-save', '/compose-save', '/commit-save'].includes(x.path))).toBe(false);
   });
 
-  it.each(['safe-mode', 'opt-out', 'multi-home'] as const)('offers no writable catalog action for %s', async mode => {
-    const block = mode === 'safe-mode' ? { ...current(), catalogAdopted: 99 }
-      : mode === 'opt-out' ? { ...current(), _sensorMapV2: false } : current();
+  it.each(['safe-mode', 'multi-home'] as const)('offers no writable catalog action for %s', async mode => {
+    const block = mode === 'safe-mode' ? { ...current(), catalogAdopted: 99 } : current();
     const r = await rig(block, ['tempf'], mode === 'multi-home' ? [{ ...BASE, name: 'Other home' }] : []);
     expect(r.app.state()?.editorAvailable).toBe(false);
     for (const label of ['Preview conversion', 'Review new sensor support']) {

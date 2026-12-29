@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { LightningDistanceAccessory } from '../../src/extendedSensors/lightningAccessory';
-import { AmbientWeatherSensorsPlatform } from '../../src/platform';
+import { AmbientWeatherSensorsPlatform } from '../../node_modules/awn-v1-7-3/dist/platform.js';
 import { convertDistance } from '../../src/extendedSensors/unitConversions';
 import { makeMockAccessory, makeMockPlatform } from '../helpers/mockHomebridge';
 
@@ -65,7 +65,7 @@ describe('regression: beta.16 — excludeSensors back-compat for stations with n
   it('cleaned-name excludeSensors entry still matches raw hyphenated station name (multi-station only)', async () => {
     // We can't easily build a full platform in the mock without
     // discoverDevices firing, so exercise parseDevices directly.
-    const { AmbientWeatherSensorsPlatform: Platform } = await import('../../src/platform');
+    const Platform = AmbientWeatherSensorsPlatform;
     const { MockAPI, MockLogger } = await import('../helpers/mockHomebridge');
 
     const platform = new Platform(

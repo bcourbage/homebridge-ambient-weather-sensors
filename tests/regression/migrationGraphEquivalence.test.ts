@@ -6,7 +6,7 @@
  * the captured Demeter conversion baselines), the REAL platform
  * lifecycle runs twice against real @homebridge/hap-nodejs objects:
  *
- *   legacy path:    didFinishLaunching on the legacy config, flag off
+ *   legacy path:    published 1.7.3 with the legacy config
  *   converted path: didFinishLaunching on composeV2ConfigSave's OUTPUT
  *                   for that same config (the byte-real conversion the
  *                   editor writes), flag on
@@ -30,7 +30,7 @@ import * as os from 'node:os';
 import * as nodePath from 'node:path';
 
 import { describe, expect, it, afterEach, vi } from 'vitest';
-
+import { AmbientWeatherSensorsPlatform as Platform173 } from '../../node_modules/awn-v1-7-3/dist/platform.js';
 import { AmbientWeatherSensorsPlatform } from '../../src/platform';
 import { convertedConfigFor } from '../helpers/conversion';
 import {
@@ -83,7 +83,8 @@ async function runLifecycle(
   ));
   vi.spyOn(global, 'setInterval').mockImplementation(() => 0 as unknown as ReturnType<typeof setInterval>);
 
-  const platform = new AmbientWeatherSensorsPlatform(
+  const Platform = config._sensorMapV2 === false ? Platform173 : AmbientWeatherSensorsPlatform;
+  const platform = new Platform(
     log as never,
     { platform: 'AmbientWeatherSensors', apiKey: 'k', applicationKey: 'k', ...config } as never,
     api as never,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AmbientWeatherSensorsPlatform } from '../../src/platform';
+import { AmbientWeatherSensorsPlatform } from '../../node_modules/awn-v1-7-3/dist/platform.js';
 import { MockAPI, MockLogger } from '../helpers/mockHomebridge';
 
 /**

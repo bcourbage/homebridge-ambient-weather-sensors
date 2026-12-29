@@ -215,7 +215,7 @@ describe('realtime transport boundaries (PR #67 review round 3)', () => {
     expect(battery.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(1);
   });
 
-  it('R3-F2: the flag-off transport drops a nonnumeric update WHOLE — value and bundled battery', async () => {
+  it('routes independent battery fields despite a retired switch', async () => {
     const config = {
       platform: 'AmbientWeatherSensors', name: 'Review', apiKey: 'k', applicationKey: 'a',
       dataSource: 'polling', _sensorMapV2: false, temperatureSensors: true,
@@ -236,9 +236,7 @@ describe('realtime transport boundaries (PR #67 review round 3)', () => {
     expect(battery.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(0);
     push({ macAddress: MAC, tempf: 70, battout: 0 });
     expect(battery.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(1);
-    // Nonnumeric sensor value: the WHOLE update drops — the bundled
-    // battery change (battout:1) must NOT flip the legacy battery.
     push({ macAddress: MAC, tempf: null, battout: 1 });
-    expect(battery.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(1);
+    expect(battery.getCharacteristic(hap.Characteristic.StatusLowBattery).value).toBe(0);
   });
 });

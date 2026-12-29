@@ -105,10 +105,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('discoverDevicesV2 — flag OFF stays on the v1.7 path', () => {
-  it('does not build a v2 routing map, keeps the v1 wrappers map (explicit opt-out)', async () => {
-    // Post-flip (GA #65) the v1.6.0 path is reachable only through the
-    // explicit opt-out.
+describe('legacy configuration compatibility', () => {
+  it('ignores a retired switch while restoring and seeding the cached sensor', async () => {
     const { platform } = makePlatform({ temperatureSensors: true, _sensorMapV2: false });
     cacheAccessory(platform, `${MAC}-tempf`, 'Temperature', 'Outdoor Temperature', tempWithBattery);
     mockFetch([{ macAddress: MAC, info: { name: 'Home' }, lastData: { tempf: 68 } }]);
@@ -116,23 +114,12 @@ describe('discoverDevicesV2 — flag OFF stays on the v1.7 path', () => {
 
     await reconcile(platform);
 
-    // v2 machinery dormant; v1 wrappers map used.
-    expect(routing(platform)).toBeUndefined();
-    expect((platform as unknown as { shadow: unknown }).shadow).toBeUndefined();
-    const wrappers = (platform as unknown as { wrappers: Map<string, unknown> }).wrappers;
-    expect(wrappers.has(`${MAC}-tempf`)).toBe(true);
-
-    // Value seeded through the v1 path.
+    expect(routing(platform)!.has(`${MAC}|tempf`)).toBe(true);
     const svc = platform.accessories[0].getService(MockServices.TemperatureSensor as never) as unknown as {
       readCharacteristic(c: unknown): unknown;
     };
     expect(svc.readCharacteristic(MockCharacteristics.CurrentTemperature)).toBeCloseTo(F_TO_C(68), 4);
 
-    // No persistence side effects on the flag-off path: the v2 stores
-    // are never loaded, so the plugin-data dir is never created.
-    const storageRoot = ((platform as unknown as { api: { user: { storagePath(): string } } })
-      .api.user.storagePath());
-    expect(existsSync(nodePath.join(storageRoot, 'plugin-data'))).toBe(false);
   });
 });
 
@@ -479,13 +466,12 @@ describe('discoverDevicesV2 — discovery tracker ownership (review P1-4)', () =
     }
   });
 
-  it('flag-off and safe mode never create the tracker', async () => {
-    // Explicit opt-out: v1 path (post-flip the bare config is v2).
+  it('creates a tracker for legacy settings but skips it in safe mode', async () => {
     const off = makePlatform({ temperatureSensors: true, _sensorMapV2: false });
     mockFetch([{ macAddress: MAC, info: { name: 'Home' }, lastData: { tempf: 68 } }]);
     stubTimer();
     await reconcile(off.platform, 'legacy');
-    expect((off.platform as unknown as { v2Tracker: unknown }).v2Tracker).toBeUndefined();
+    expect((off.platform as unknown as { v2Tracker: unknown }).v2Tracker).toBeDefined();
     vi.restoreAllMocks();
 
     // Safe mode with flag on: didFinishLaunching gates before persistence.

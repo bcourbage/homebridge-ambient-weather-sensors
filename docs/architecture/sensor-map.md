@@ -126,11 +126,11 @@ that every displayed sensor is physically attached.
 
 ## 5. Modes, saving, and recovery records
 
-The v2 runtime is on by default. Explicit opt-out retains the legacy path.
+Starting in 2.1, one runtime handles both configuration formats.
 Legacy-shaped configurations use compatibility translation without an automatic
 disk conversion. `configVersion: 2` selects authored sensor-map configuration.
 Invalid configuration shapes or catalog stamps enter protective mode (§17.2).
-Opting out alone is not a safe downgrade for a converted configuration.
+To downgrade, restore a compatible configuration before running 1.7.3.
 
 The custom page owns the enabled Save action; Homebridge's native Save remains
 disabled. The preview is the confirmation, not a separate confirmation modal.

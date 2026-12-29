@@ -121,15 +121,9 @@ describe('platform safe-mode (finding #1 / §17.2)', () => {
     vi.spyOn(global, 'setInterval').mockImplementation(() => 0 as unknown as ReturnType<typeof setInterval>);
     api.emit('didFinishLaunching');
 
-    // Safe mode uses `safeModeBindings`, NOT `this.wrappers` — the
-    // latter would go through wrapper constructors that mutate the
-    // HAP graph (addService / removeService). Accessing the private
-    // field via cast is fine for a regression test.
     const bindings = (platform as unknown as { safeModeBindings: Map<string, unknown> }).safeModeBindings;
     expect(bindings.has('AA:BB:CC:DD:EE:01-tempf')).toBe(true);
-    // The v1.6.0 wrappers map stays empty in safe mode.
-    const wrappers = (platform as unknown as { wrappers: Map<string, unknown> }).wrappers;
-    expect(wrappers.size).toBe(0);
+    expect((platform as unknown as { v2Routing: unknown }).v2Routing).toBeUndefined();
 
     vi.restoreAllMocks();
   });
