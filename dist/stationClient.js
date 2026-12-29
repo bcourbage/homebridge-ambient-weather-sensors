@@ -9,6 +9,24 @@ function retryDelay(header, attempt) {
     const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
     return Number.isFinite(delay) ? Math.max(delay, backoff) : backoff;
 }
+// Use only known labels. Arbitrary error fields can contain the credential-bearing URL.
+function failureReason(error) {
+    if (error instanceof SyntaxError) {
+        return 'invalid JSON';
+    }
+    const failure = error;
+    const code = failure?.cause?.code ?? failure?.code;
+    if (failure?.name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+        return 'request timed out';
+    }
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+        return `DNS lookup failed (${code})`;
+    }
+    if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ENETUNREACH') {
+        return `network failure (${code})`;
+    }
+    return 'request failed';
+}
 /** One request budget per platform, including discovery and safe mode. */
 export class StationClient {
     constructor() {
@@ -55,10 +73,10 @@ export class StationClient {
                 return this.stopped ? undefined : result;
             }
         }
-        catch {
+        catch (error) {
             // Never log the request URL or a fetch error carrying API keys.
             if (!this.stopped) {
-                warn('Ambient Weather request timed out, failed or returned invalid JSON.');
+                warn(`Ambient Weather: ${failureReason(error)}.`);
             }
         }
         finally {

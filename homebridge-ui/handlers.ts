@@ -111,8 +111,9 @@ const READ_ONLY_STORE: ReadStoreOptions = { quarantineCorrupt: false };
 
 export interface StatusPayload {
   version: string;
+  /** Retained for older clients. The sensor map is always enabled. */
   v2Flag: {
-    enabled: boolean;
+    enabled: true;
     source: 'env' | 'default';
   };
   configMode: 'legacy' | 'v2' | 'safe-mode';
@@ -228,7 +229,6 @@ export type ComposeSaveError =
   | { code: 'ambiguous-platform-block'; message: string }
   | { code: 'safe-mode'; message: string }
   | { code: 'sensor-map-shape'; message: string }
-  | { code: 'v2-flag-off'; message: string }
   | { code: 'persistence-indeterminate'; message: string; stage: 'updatePluginConfig' | 'savePluginConfig' }
   | { code: 'invalid-proposal'; message: string }
   | { code: 'invalid-rows'; message: string; rows: RowValidationError[] }
@@ -2045,7 +2045,6 @@ export async function handleGetEditorState(
   // the builds below.
   const blockCatalogBaseline = modeResult.catalogBaseline ?? 1;
   const blockCatalogAdopted = modeResult.catalogAdopted ?? 1;
-  const v2FlagEnabled = true;
   // detectConfigMode already includes safeModeBanner in warnings —
   // no separate push, or safe mode would show the banner twice.
   for (const w of modeResult.warnings) {
@@ -2054,7 +2053,7 @@ export async function handleGetEditorState(
   if (modeResult.mode === 'safe-mode') {
     return {
       configMode: 'safe-mode',
-      v2FlagEnabled,
+      v2FlagEnabled: true,
       settings: settingsDtoFor(block),
       editorAvailable: false,
       baseDigest: blockDigest(block),
@@ -2082,7 +2081,7 @@ export async function handleGetEditorState(
   if (shapeError !== undefined) {
     return {
       configMode: modeResult.mode,
-      v2FlagEnabled,
+      v2FlagEnabled: true,
       settings: settingsDtoFor(block),
       editorAvailable: false,
       baseDigest: blockDigest(block),
@@ -2233,7 +2232,7 @@ export async function handleGetEditorState(
 
   return {
     configMode: modeResult.mode,
-    v2FlagEnabled,
+    v2FlagEnabled: true,
     // Live settings for the Connection section (beta.17, GA #56).
     // Constructed explicitly, never spread from the block: credential
     // values must not reach this DTO — only presence booleans.
@@ -2241,7 +2240,7 @@ export async function handleGetEditorState(
     // PR C: save path live, gated on the v2 opt-in (review #45 P1-1).
     // Multi-block configs stay read-only until a multi-Home editor
     // exists (review #47 P1-2) — the save pipeline refuses them too.
-    editorAvailable: v2FlagEnabled && blocks.length === 1,
+    editorAvailable: blocks.length === 1,
     baseDigest: blockDigest(block),
     blockIndex: 0,
     version: deps.version,

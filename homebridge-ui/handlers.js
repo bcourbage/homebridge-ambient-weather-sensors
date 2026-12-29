@@ -1575,7 +1575,6 @@ export async function handleGetEditorState(deps, payload) {
     // the builds below.
     const blockCatalogBaseline = modeResult.catalogBaseline ?? 1;
     const blockCatalogAdopted = modeResult.catalogAdopted ?? 1;
-    const v2FlagEnabled = true;
     // detectConfigMode already includes safeModeBanner in warnings —
     // no separate push, or safe mode would show the banner twice.
     for (const w of modeResult.warnings) {
@@ -1584,7 +1583,7 @@ export async function handleGetEditorState(deps, payload) {
     if (modeResult.mode === 'safe-mode') {
         return {
             configMode: 'safe-mode',
-            v2FlagEnabled,
+            v2FlagEnabled: true,
             settings: settingsDtoFor(block),
             editorAvailable: false,
             baseDigest: blockDigest(block),
@@ -1611,7 +1610,7 @@ export async function handleGetEditorState(deps, payload) {
     if (shapeError !== undefined) {
         return {
             configMode: modeResult.mode,
-            v2FlagEnabled,
+            v2FlagEnabled: true,
             settings: settingsDtoFor(block),
             editorAvailable: false,
             baseDigest: blockDigest(block),
@@ -1755,7 +1754,7 @@ export async function handleGetEditorState(deps, payload) {
     }
     return {
         configMode: modeResult.mode,
-        v2FlagEnabled,
+        v2FlagEnabled: true,
         // Live settings for the Connection section (beta.17, GA #56).
         // Constructed explicitly, never spread from the block: credential
         // values must not reach this DTO — only presence booleans.
@@ -1763,7 +1762,7 @@ export async function handleGetEditorState(deps, payload) {
         // PR C: save path live, gated on the v2 opt-in (review #45 P1-1).
         // Multi-block configs stay read-only until a multi-Home editor
         // exists (review #47 P1-2) — the save pipeline refuses them too.
-        editorAvailable: v2FlagEnabled && blocks.length === 1,
+        editorAvailable: blocks.length === 1,
         baseDigest: blockDigest(block),
         blockIndex: 0,
         version: deps.version,

@@ -59,3 +59,16 @@ it('skips overlapping requests and cancels backoff at shutdown', async () => {
   await client.read('url', warn);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  [new TypeError('secret', { cause: { code: 'ENOTFOUND' } }), 'DNS lookup failed (ENOTFOUND)'],
+  [new DOMException('secret', 'TimeoutError'), 'timed out'],
+  [new SyntaxError('secret'), 'invalid JSON'],
+  [{ name: 'secret', code: 'secret', cause: { code: 'secret' } }, 'request failed'],
+])('reports a safe diagnostic for %j', async (failure, label) => {
+  const warn = vi.fn();
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure));
+  await new StationClient().read('url?apiKey=secret', warn);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining(label));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('secret');
+});

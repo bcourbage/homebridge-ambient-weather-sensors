@@ -783,9 +783,9 @@ export class AmbientWeatherSensorsPlatform {
         return matched;
     }
     /**
-     * Reject malformed snapshots before reconciliation or safe-mode updates.
+     * Only safe mode can consume a partial snapshot. It never reconciles the inventory.
      */
-    async fetchRawStations() {
+    async fetchRawStations(mode = 'strict') {
         this.log.debug('Fetching sensors from Ambient Weather API');
         try {
             const url = `https://rt.ambientweather.net/v1/devices?applicationKey=${this.config.applicationKey}&apiKey=${this.config.apiKey}`;
@@ -804,27 +804,14 @@ export class AmbientWeatherSensorsPlatform {
             }
             const stations = [];
             for (const s of data) {
-                // ANY invalid station entry in a non-empty response marks the
-                // whole snapshot as failed. Silently skipping the bad entry
-                // would let a transiently malformed payload (e.g. `[{}]` during
-                // an AWN incident) masquerade as an authoritative inventory —
-                // and the reconciler would unregister every cached accessory,
-                // destroying HomeKit rooms/automations. v1.7's parseDevices
-                // THREW on the same input (Object.entries(undefined)) and
-                // preserved the cache via the retry path; match that outcome.
-                // A genuinely empty array is a valid observation, not permission to
-                // remove configured cached accessories; reconciliation retains them.
-                if (!s || typeof s !== 'object') {
-                    this.log.warn('AWN response contains a non-object station entry; treating as a failed snapshot (no reconciliation this attempt).');
-                    return undefined;
-                }
                 const rec = s;
-                if (typeof rec.macAddress !== 'string' || rec.macAddress.length === 0) {
-                    this.log.warn('AWN response contains a station without a macAddress; treating as a failed snapshot (no reconciliation this attempt).');
-                    return undefined;
-                }
-                if (!rec.lastData || typeof rec.lastData !== 'object' || Array.isArray(rec.lastData)) {
-                    this.log.warn(`AWN response station ${rec.macAddress} has no lastData object; treating as a failed snapshot (no reconciliation this attempt).`);
+                if (!rec || typeof rec.macAddress !== 'string' || !rec.macAddress.trim()
+                    || !rec.lastData || typeof rec.lastData !== 'object' || Array.isArray(rec.lastData)) {
+                    if (mode === 'safe-mode') {
+                        this.log.warn('AWN returned a malformed station. Skipping that entry in safe mode.');
+                        continue;
+                    }
+                    this.log.warn('AWN returned a malformed station. Skipping this snapshot to protect cached accessories.');
                     return undefined;
                 }
                 stations.push({
@@ -1193,7 +1180,7 @@ export class AmbientWeatherSensorsPlatform {
             this.log.debug('safe-mode: apiKey/applicationKey not set; skipping fetch.');
             return;
         }
-        const stations = await this.fetchRawStations();
+        const stations = await this.fetchRawStations('safe-mode');
         if (!stations || this.client.stopped) {
             return;
         }
