@@ -25,6 +25,13 @@
 </SPAN>
 
 
+## What's new in v2.1.0
+
+Existing 1.x settings still work without conversion. The plugin now uses
+one sensor map for all configurations, backs off when Ambient Weather
+limits requests and reports stale readings to HomeKit. Update the plugin
+and restart Homebridge. See [Data Source](#data-source) for recovery behavior.
+
 ## What's new in v2.0.1
 
 You can now run the plugin on Node.js 26 with a compatible Homebridge release.
@@ -32,7 +39,7 @@ The plugin declares HomeKit (HAP) support so Homebridge can identify how it
 publishes accessories. If you already use v2.0.0, update the plugin and restart
 Homebridge. Your sensor settings and existing pairings stay in place.
 
-See the [upgrade guide](https://github.com/bcourbage/homebridge-ambient-weather-sensors/blob/v2.0.1/UPGRADING.md) for earlier versions.
+See the [upgrade guide](https://github.com/bcourbage/homebridge-ambient-weather-sensors/blob/v2.1.0/UPGRADING.md) for earlier versions.
 
 ## What's new in v2.0.0
 
@@ -104,17 +111,12 @@ The saved block also carries a synchronized 1.7.x mirror of the
 legacy fields, kept up to date on every save.
 
 <a id="rollback"></a>
-**Rollback before conversion (legacy config, flag on):** the
-plugin never converts your configuration on its own, so turning the
-flag off and restarting cleanly returns you to v1.7 behavior.
-Accessories the v2 path structurally re-registered while it was on
-may need their room assignments redone in Apple Home. Downgrading to
-the 1.7.x line is safe under the same condition.
+**Rollback before conversion** — Back up Homebridge, install 1.7.3 and restart.
+Your original legacy settings are still in place. Check rooms and automations
+for accessories whose services changed.
 
-**Rollback after conversion (or any v2 config):** do NOT simply
-turn the flag off — with the flag off, the v1 path cannot read
-`sensorMap` and can deregister your cached accessories. Choose the appropriate
-recovery path:
+**Rollback after conversion** — Version 1.7.3 cannot operate a sensor map.
+Choose the recovery path that matches your backup and mirror status.
 
 - **Emergency freeze (no config edit):** install the current
   **1.7.x** release (never v1.7.0 or earlier) with the v2 config
@@ -230,6 +232,20 @@ Ambient Weather rate limits requests (HTTP 429), the plugin retries up to
 three times with increasing delays and random jitter. It honors Retry-After,
 defers waits over a minute to a later cycle and skips overlapping polls.
 Failed requests leave cached accessories in place.
+
+### When a reading stops updating
+
+After ten minutes without a valid observation for a sensor, HomeKit reads
+return a communication error and Apple Home may show **No Response**.
+Other sensors keep working. Check the station connection, probe battery and
+Homebridge log. A fresh reading restores that sensor automatically. No
+re-pairing is needed.
+
+The plugin uses the station observation time when supplied. Repeated or
+older timestamps do not refresh readings. Without a timestamp, receipt time
+is used, so a replay without a timestamp cannot be distinguished from a new
+reading. Cached accessories awaiting their first reading get ten minutes
+from startup. An already expired observation is rejected immediately.
 
 ## Supported Sensor Types
 

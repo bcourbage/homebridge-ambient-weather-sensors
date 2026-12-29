@@ -540,3 +540,14 @@ must not erase a station motion row's explicit false. Absorption additionally
 requires exact kind, measurement, and source-unit agreement with an authored
 global identity. Tests pin both retained settings and distinct-identity
 preservation, including byte-stable reloads and subsequent saves.
+
+## Observation freshness in 2.1
+
+Discovery, REST and realtime share a deadline per station and data point.
+Safe mode updates only existing bindings. A cached value never renews the
+deadline. The plugin uses dateutc (milliseconds), then date (ISO), then
+receipt time when both are absent. At ten minutes the existing measurement
+characteristics return HAP communication failures. A valid update clears the
+error through normal characteristic writes. This does not change the service
+graph, remove an accessory or synthesize a threshold event. Shutdown cancels
+deadlines, pending REST requests and retry waits.

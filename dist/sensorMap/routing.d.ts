@@ -1,14 +1,6 @@
+import { type Freshness } from '../freshness.js';
 /**
- * Value distribution routing MECHANISM (finding-#4 Stage 3; platform-
- * wired in Stage 4).
- *
- * LIVE as of Stage 4's platform-boundary commit: `platform.ts`'s
- * flag-gated `discoverDevicesV2` builds this routing map at reconcile
- * time and both the polling and realtime paths fan values out through
- * `distributeViaRouting` (via `distributeViaV2Routing`). With the
- * `_sensorMapV2` opted out (non-default) the v1.6.0 `createSensorWrapper` +
- * uniqueId-lookup path still drives everything and this module is
- * dormant.
+ * Share one routing map across discovery, polling and realtime.
  *
  * This is the load-bearing wire that makes a row's wrapper actually
  * receive readings. v1.6.0's `distribute` matched AWN payload keys to
@@ -53,4 +45,4 @@ export interface StationPayload {
  * raw value (drop the tick on a malformed timestamp / non-numeric) and
  * push it to the wrapper's `setValue`.
  */
-export declare function distributeViaRouting(platform: AmbientWeatherSensorsPlatform, routing: Map<string, RoutingEntry>, stations: ReadonlyArray<StationPayload>): void;
+export declare function distributeViaRouting(platform: AmbientWeatherSensorsPlatform, routing: Map<string, RoutingEntry>, stations: ReadonlyArray<StationPayload>, freshness?: Freshness): void;

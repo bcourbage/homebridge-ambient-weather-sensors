@@ -548,3 +548,78 @@ describe('P5 cached accessories across offline and partial telemetry', () => {
     expect(existsSync(path.join(persistDir, 'legacy-config-snapshot.json'))).toBe(false);
   });
 });
+
+describe('HomeKit observation freshness', () => {
+  const reading = (a: Accessory) => (a.getService(hap.Service.TemperatureSensor) as hap.Service)
+    .getCharacteristic(hap.Characteristic.CurrentTemperature);
+  const unavailable = hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE;
+
+  it('rejects expired discovery data and recovers on a newer realtime observation', async () => {
+    const now = Date.now();
+    const live = await boot(rig(), [station({ tempf: 68, dateutc: now - 610000 })]);
+    const temp = reading(live.api.registered.find(a => uid(a).endsWith('-tempf'))!);
+    await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+    live.push(MAC, { tempf: 77, dateutc: now });
+    await expect(temp.handleGetRequest()).resolves.toBe(25);
+    await live.poll([station({ tempf: 32, dateutc: now - 1000 })]);
+    await expect(temp.handleGetRequest()).resolves.toBe(25);
+    expect(live.api.unregistered).toHaveLength(0);
+  });
+
+  it('expires only silent sensors, ignores replay and invalid data, and cancels timers at shutdown', async () => {
+    const live = await boot(rig(), [station({ tempf: 68 }), station({ tempf: 32 }, OTHER)]);
+    const temp = reading(live.api.registered.find(a => uid(a).toUpperCase() === MAC.toUpperCase() + '-TEMPF')!);
+    const other = reading(live.api.registered.find(a => uid(a).startsWith(OTHER))!);
+    vi.useFakeTimers();
+    try {
+      const at = Date.now() + 1;
+      vi.setSystemTime(at);
+      live.push(MAC, { tempf: 68, dateutc: at });
+      live.push(OTHER, { tempf: 32 });
+      vi.advanceTimersByTime(540000);
+      live.push(OTHER, { tempf: 50 });
+      live.push(MAC, { tempf: 77, dateutc: at });
+      live.push(MAC, { tempf: null, humidity: 80 });
+      await expect(temp.handleGetRequest()).resolves.toBe(20);
+      vi.advanceTimersByTime(60000);
+      await expect(temp.handleGetRequest()).rejects.toBe(unavailable);
+      await expect(other.handleGetRequest()).resolves.toBe(10);
+      await live.poll([station({ tempf: 77, date: new Date().toISOString() })]);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+      live.api.emit('shutdown');
+      vi.advanceTimersByTime(610000);
+      await expect(temp.handleGetRequest()).resolves.toBe(25);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+it('faults and recovers an existing safe-mode binding without changing its services', async () => {
+  const r = rig();
+  const first = await boot(r, [station({ tempf: 68 })]);
+  const cached = first.api.registered.find(a => uid(a).endsWith('-tempf'))!;
+  await stop(first);
+  const api = new HapMockAPI();
+  api.user.storagePath = () => r.root;
+  const platform = new AmbientWeatherSensorsPlatform(new MockLogger() as never,
+    { ...r.config, configVersion: 999 } as never, api as never);
+  const services = cached.services.map(s => s.UUID);
+  platform.configureAccessory(cached as never);
+  api.emit('didFinishLaunching');
+  const temp = cached.getService(hap.Service.TemperatureSensor)!.getCharacteristic(hap.Characteristic.CurrentTemperature);
+  const poll = async (data: Json) => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([station(data)]));
+    await (platform as unknown as { safeModePollAndDistribute(): Promise<void> }).safeModePollAndDistribute();
+  };
+  try {
+    await poll({ tempf: 32, dateutc: Date.now() - 610000 });
+    await expect(temp.handleGetRequest()).rejects.toBe(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+    await poll({ tempf: 77 });
+    await expect(temp.handleGetRequest()).resolves.toBe(25);
+    expect(cached.services.map(s => s.UUID)).toEqual(services);
+    expect(api.unregistered).toEqual([]);
+  } finally {
+    api.emit('shutdown');
+  }
+});

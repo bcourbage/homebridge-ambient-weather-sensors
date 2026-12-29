@@ -223,9 +223,7 @@ export class RealtimeSource {
                 // dropping it. The transport must not pre-filter by type or a
                 // present-invalid state (null/"offline"/object) never reaches
                 // the decoder. `Object.entries` never yields an ABSENT field,
-                // so present-invalid stays distinct from missing. The legacy
-                // (flag-off) distribute path guards `typeof number`, so a
-                // non-number can never reach a legacy numeric wrapper.
+                // so present-invalid stays distinct from missing.
                 if (this.opts.isSensorKey && !this.opts.isSensorKey(key)) {
                     continue;
                 }

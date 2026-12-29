@@ -1,29 +1,4 @@
-/**
- * Value distribution routing MECHANISM (finding-#4 Stage 3; platform-
- * wired in Stage 4).
- *
- * LIVE as of Stage 4's platform-boundary commit: `platform.ts`'s
- * flag-gated `discoverDevicesV2` builds this routing map at reconcile
- * time and both the polling and realtime paths fan values out through
- * `distributeViaRouting` (via `distributeViaV2Routing`). With the
- * `_sensorMapV2` opted out (non-default) the v1.6.0 `createSensorWrapper` +
- * uniqueId-lookup path still drives everything and this module is
- * dormant.
- *
- * This is the load-bearing wire that makes a row's wrapper actually
- * receive readings. v1.6.0's `distribute` matched AWN payload keys to
- * wrappers by a `MAC-sensorKey` uniqueId built from the built-in AWN
- * vocabulary — a custom `dataPoint` (`my_barn_wind`) would never match
- * and its value was dropped. The row-driven router instead builds its
- * `(mac, dataPoint) → wrapper` map straight from the effective sensor
- * map, so any row (known or custom) that resolved a wrapper receives its
- * value; `coerceValue` handles the non-numeric (timestamp / boolean)
- * fields at the boundary. (Custom rows construct through the restored
- * resolution table as of Stage 4's table-restoration commit.)
- *
- * Unit tests: `tests/unit/sensorMap/routing.test.ts` (mechanism in
- * isolation); lifecycle: `tests/integration/discoverV2.test.ts`.
- */
+import { observationTime } from '../freshness.js';
 import { coerceValue } from './coerceValue.js';
 import { instantiateWrapper } from './wrapperFactories.js';
 /** Uppercased `${stationMac}|${dataPoint}` — the routing map key. */
@@ -69,7 +44,7 @@ export function buildWrapperRouting(platform, effectiveMap, accessoryForUid, log
  * raw value (drop the tick on a malformed timestamp / non-numeric) and
  * push it to the wrapper's `setValue`.
  */
-export function distributeViaRouting(platform, routing, stations) {
+export function distributeViaRouting(platform, routing, stations, freshness) {
     for (const station of stations) {
         for (const [dataPoint, raw] of Object.entries(station.lastData)) {
             const entry = routing.get(routingKey(station.macAddress, dataPoint));
@@ -83,7 +58,14 @@ export function distributeViaRouting(platform, routing, stations) {
                     + `${entry.row.kind === 'unrecognized' ? 'n/a' : entry.row.measurement}.`);
                 continue;
             }
-            entry.wrapper.setValue(value);
+            const { row, wrapper } = entry;
+            if (freshness && row.kind !== 'unrecognized') {
+                const valid = row.measurement !== 'boolean' || value === 0 || value === 1;
+                freshness.publish(`${row.stationMac}-${row.dataPoint}`, observationTime(station.lastData), valid, () => wrapper.setValue(value));
+            }
+            else {
+                wrapper.setValue(value);
+            }
         }
     }
 }
