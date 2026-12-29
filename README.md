@@ -104,17 +104,16 @@ The saved block also carries a synchronized 1.7.x mirror of the
 legacy fields, kept up to date on every save.
 
 <a id="rollback"></a>
-**Rollback before conversion (legacy config, flag on):** the
-plugin never converts your configuration on its own, so turning the
-flag off and restarting cleanly returns you to v1.7 behavior.
-Accessories the v2 path structurally re-registered while it was on
-may need their room assignments redone in Apple Home. Downgrading to
-the 1.7.x line is safe under the same condition.
+**Rollback before conversion**
 
-**Rollback after conversion (or any v2 config):** do NOT simply
-turn the flag off — with the flag off, the v1 path cannot read
-`sensorMap` and can deregister your cached accessories. Choose the appropriate
-recovery path:
+Back up Homebridge, install 1.7.3 and restart.
+Your original legacy settings are still in place. Check rooms and automations
+for accessories whose services changed.
+
+**Rollback after conversion**
+
+Version 1.7.3 cannot operate a sensor map.
+Choose the recovery path that matches your backup and mirror status.
 
 - **Emergency freeze (no config edit):** install the current
   **1.7.x** release (never v1.7.0 or earlier) with the v2 config
